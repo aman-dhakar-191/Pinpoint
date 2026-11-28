@@ -5,8 +5,10 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import androidx.core.util.Consumer
 
 /**
  * Reads where the phone is, for centring the map. Callers check the location permission first;
@@ -40,9 +42,10 @@ class LocationFinder(private val context: Context) {
             LocationManagerCompat.getCurrentLocation(
                 manager,
                 provider,
-                null,
+                null as CancellationSignal?,
                 ContextCompat.getMainExecutor(context),
-            ) { location -> onResult(location) }
+                Consumer<Location> { location: Location? -> onResult(location) },
+            )
         }.onFailure { onResult(null) }
     }
 
