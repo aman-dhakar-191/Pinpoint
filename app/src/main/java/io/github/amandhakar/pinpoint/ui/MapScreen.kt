@@ -1,6 +1,18 @@
 package io.github.amandhakar.pinpoint.ui
 
 import androidx.activity.compose.BackHandler
+import io.github.amandhakar.pinpoint.live.LiveGoal
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -26,7 +36,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -80,6 +89,9 @@ interface MapActions {
     /** Searches for a place to save as Home or Work; the next place picked is saved. */
     fun chooseSavedPlace(kind: SavedKind)
 
+    /** Drops the pin on [saved] and shows it, without navigating yet. */
+    fun showSaved(saved: SavedPlace)
+
     /** Drops the pin on [saved] and starts navigating there straight away. */
     fun goToSaved(saved: SavedPlace)
     fun chooseTravelMode(mode: TravelMode)
@@ -128,6 +140,9 @@ fun MapOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (hasMapsKey) SearchBar(onClick = actions::openSearch)
+                if (hasMapsKey && state.savedPlaces.isNotEmpty() && state.live == null) {
+                    SavedShortcuts(state.savedPlaces, actions::showSaved)
+                }
                 if (!hasMapsKey) {
                     InfoCard(
                         title = stringResource(R.string.missing_key_title),
@@ -143,7 +158,9 @@ fun MapOverlay(
             ExtendedFloatingActionButton(
                 onClick = actions::endNavigation,
                 icon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                text = { Text(stringResource(R.string.end_navigation)) },
+                text = {
+                    Text(stringResource(if (state.liveGoal == LiveGoal.FOLLOW) R.string.live_stop_following else R.string.end_navigation))
+                },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 16.dp, bottom = 112.dp),
@@ -160,23 +177,12 @@ fun MapOverlay(
                     },
                 horizontalAlignment = Alignment.End,
             ) {
-                if (state.liveAvailable && state.live == null) {
-                    SmallFloatingActionButton(onClick = liveActions::openLive) {
-                        Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.people))
-                    }
-                    Spacer(Modifier.height(12.dp))
-                }
-                FloatingActionButton(onClick = actions::recenter) {
-                    Icon(Icons.Filled.LocationOn, contentDescription = stringResource(R.string.my_location))
-                }
-                Spacer(Modifier.height(12.dp))
                 val pin = state.pin
-                if (pin != null) {
-                    PinCard(state, pin.latitude, pin.longitude, actions)
-                } else if (!state.droppedAPin && hasMapsKey) {
+                if (pin == null && !state.droppedAPin && hasMapsKey) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     ) {
                         Text(
@@ -185,6 +191,30 @@ fun MapOverlay(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    if (state.liveAvailable && state.live == null) {
+                        ExtendedFloatingActionButton(
+                            onClick = liveActions::openLive,
+                            icon = { Icon(painterResource(R.drawable.ic_group), contentDescription = null) },
+                            text = { Text(stringResource(R.string.friends)) },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    FloatingActionButton(
+                        onClick = actions::recenter,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_my_location), contentDescription = stringResource(R.string.my_location))
+                    }
+                }
+                if (pin != null) {
+                    Spacer(Modifier.height(12.dp))
+                    PinCard(state, pin.latitude, pin.longitude, actions)
                 }
             }
         }
@@ -306,25 +336,30 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
             onDismiss = { saving = false },
         )
     }
+    val title = savedHere?.let { savedTitle(it) } ?: state.pinName ?: stringResource(R.string.dropped_pin)
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (savedHere != null) {
-                    SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary)
-                } else {
-                    Icon(Icons.Filled.Place, contentDescription = null)
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 12.dp)) {
+                    if (savedHere != null) {
+                        SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Icon(Icons.Filled.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).padding(top = 12.dp)) {
                     Text(
-                        savedHere?.let { savedTitle(it) } ?: state.pinName ?: stringResource(R.string.dropped_pin),
+                        title,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         state.pinAddress ?: formatLatLng(lat, lng),
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -336,29 +371,59 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                         )
                     }
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = { saving = true }, enabled = !routing) {
-                    Text(stringResource(if (savedHere == null) R.string.save else R.string.saved_edit))
+                IconButton(onClick = actions::clearPin, enabled = !routing) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_pin))
                 }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = actions::clearPin, enabled = !routing) { Text(stringResource(R.string.clear_pin)) }
-                Button(onClick = actions::startNavigation, enabled = !routing) {
-                    if (routing) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+            Column(Modifier.padding(end = 12.dp)) {
+                Spacer(Modifier.height(12.dp))
+                TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { saving = true }, enabled = !routing, modifier = Modifier.heightIn(min = 48.dp)) {
+                        if (savedHere != null) {
+                            SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
+                        } else {
+                            Icon(Icons.Filled.Star, contentDescription = null, Modifier.size(18.dp))
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.finding_route))
-                    } else {
-                        Text(stringResource(R.string.start_navigation))
+                        Text(stringResource(if (savedHere == null) R.string.save else R.string.saved_edit))
+                    }
+                    Button(
+                        onClick = actions::startNavigation,
+                        enabled = !routing,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        if (routing) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.finding_route))
+                        } else {
+                            Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.start_navigation))
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Saved places as one-tap chips under the search bar. A tap shows the place; Start navigates. */
+@Composable
+private fun SavedShortcuts(saved: List<SavedPlace>, onShow: (SavedPlace) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(Saved.sorted(saved), key = { it.id }) { place ->
+            val title = savedTitle(place)
+            AssistChip(
+                onClick = { onShow(place) },
+                label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { SavedIcon(place.kind, tint = MaterialTheme.colorScheme.primary, size = 18.dp) },
+                colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                elevation = AssistChipDefaults.assistChipElevation(elevation = 2.dp),
+                border = null,
+            )
         }
     }
 }

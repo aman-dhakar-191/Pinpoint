@@ -5,7 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.android.gms.maps.model.LatLng
-import io.github.amandhakar.pinpoint.live.LiveMode
+import io.github.amandhakar.pinpoint.live.LiveGoal
+import io.github.amandhakar.pinpoint.live.Point
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.SavedKind
@@ -26,24 +27,28 @@ enum class NavPhase {
 /** The live location you're part of, as the screen shows it. */
 data class LiveUi(
     val code: String,
-    val mode: LiveMode,
     val isOwner: Boolean,
     val sharing: Boolean,
     val expiresAt: Long,
     val friendName: String? = null,
     val friendUpdatedAt: Long? = null,
+    /** What your friend is navigating to, if anything. */
+    val friendGoal: LiveGoal? = null,
+    /** The place your friend is heading to, when [friendGoal] is a place. */
+    val friendPlaceName: String? = null,
+    val friendPlace: Point? = null,
 ) {
-    /** Whether there's someone to navigate to: your friend, or the point between you. */
-    val canNavigate: Boolean
-        get() = friendUpdatedAt != null && (mode == LiveMode.MEET || !isOwner)
+    /** Whether your friend has joined and their location is in. */
+    val friendHere: Boolean get() = friendUpdatedAt != null
 }
 
 /** Which live-location dialog is open. */
 sealed interface LiveDialog {
-    data object Menu : LiveDialog
-    data class Share(val mode: LiveMode) : LiveDialog
+    /** Start sharing with a friend. */
+    data object Start : LiveDialog
+
+    /** Join a friend with the code they sent. */
     data class Join(val prefill: String) : LiveDialog
-    data class ConsentMeet(val code: String, val friendName: String, val expiresAt: Long) : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */
@@ -82,8 +87,8 @@ class PinpointState {
     var liveBusy by mutableStateOf(false)
     var liveProblem by mutableStateOf<Int?>(null)
     var savedName by mutableStateOf("")
-    /** Navigating to a friend or the meeting point, not a pin. */
-    var liveNavigation by mutableStateOf(false)
+    /** Following your friend or meeting halfway, rather than navigating to a pin. */
+    var liveGoal by mutableStateOf<LiveGoal?>(null)
 
     /** The latest snackbar message. A new one replaces it. */
     var message by mutableStateOf<Message?>(null)

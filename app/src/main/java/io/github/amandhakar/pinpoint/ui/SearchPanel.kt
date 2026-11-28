@@ -102,7 +102,7 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else if (state.searchQuery.isNotEmpty()) {
                             IconButton(onClick = { actions.searchChanged("") }) {
-                                Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.clear_pin))
+                                Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.search_clear))
                             }
                         }
                     },

@@ -8,6 +8,8 @@ import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
+import com.google.android.gms.maps.model.Polyline
+import com.google.android.gms.maps.model.PolylineOptions
 import com.google.android.libraries.navigation.NavigationView
 
 /**
@@ -26,6 +28,10 @@ class PinpointMap(private val view: NavigationView) {
     private var wantedFriend: Pair<LatLng, String>? = null
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
+    private var friendPlace: Marker? = null
+    private var wantedFriendPlace: Pair<LatLng, String>? = null
+    private var friendRoute: Polyline? = null
+    private var wantedFriendRoute: List<LatLng> = emptyList()
     private var padding = IntArray(4)
 
     /** Set by the screen: someone long-pressed the map here. */
@@ -52,6 +58,8 @@ class PinpointMap(private val view: NavigationView) {
             applyPin()
             applyFriend()
             applyMeetPoint()
+            applyFriendPlace()
+            applyFriendRoute()
         }
     }
 
@@ -71,6 +79,18 @@ class PinpointMap(private val view: NavigationView) {
     fun setFriend(position: LatLng?, name: String?) {
         wantedFriend = position?.let { it to name.orEmpty() }
         applyFriend()
+    }
+
+    /** Where your friend is heading, or null. */
+    fun setFriendPlace(position: LatLng?, name: String?) {
+        wantedFriendPlace = position?.let { it to name.orEmpty() }
+        applyFriendPlace()
+    }
+
+    /** Your friend's route, or an empty list for none. */
+    fun setFriendRoute(points: List<LatLng>) {
+        wantedFriendRoute = points
+        applyFriendRoute()
     }
 
     /** The point halfway between you and your friend, or null. */
@@ -149,6 +169,44 @@ class PinpointMap(private val view: NavigationView) {
         }
     }
 
+    private fun applyFriendPlace() {
+        val map = map ?: return
+        val wanted = wantedFriendPlace
+        val marker = friendPlace
+        when {
+            wanted == null -> {
+                marker?.remove()
+                friendPlace = null
+            }
+            marker == null -> friendPlace = map.addMarker(
+                MarkerOptions()
+                    .position(wanted.first)
+                    .title(wanted.second)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)),
+            )
+            else -> {
+                marker.position = wanted.first
+                marker.title = wanted.second
+            }
+        }
+    }
+
+    private fun applyFriendRoute() {
+        val map = map ?: return
+        val wanted = wantedFriendRoute
+        val line = friendRoute
+        when {
+            wanted.size < 2 -> {
+                line?.remove()
+                friendRoute = null
+            }
+            line == null -> friendRoute = map.addPolyline(
+                PolylineOptions().addAll(wanted).color(FRIEND_ROUTE_COLOR).width(10f),
+            )
+            line.points != wanted -> line.points = wanted
+        }
+    }
+
     private fun applyMeetPoint() {
         val map = map ?: return
         val wanted = wantedMeetPoint
@@ -177,5 +235,10 @@ class PinpointMap(private val view: NavigationView) {
         } else {
             pin?.position = wanted
         }
+    }
+
+    private companion object {
+        /** Violet, to match your friend's destination marker and stand apart from your own blue route. */
+        const val FRIEND_ROUTE_COLOR = 0xCC7E57C2.toInt()
     }
 }

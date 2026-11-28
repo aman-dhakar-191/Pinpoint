@@ -27,12 +27,15 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.android.libraries.navigation.NavigationView
 import io.github.amandhakar.pinpoint.live.ActiveLive
 import io.github.amandhakar.pinpoint.live.LiveCloud
+import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.LiveMode
 import io.github.amandhakar.pinpoint.live.LiveSession
 import io.github.amandhakar.pinpoint.live.LiveShareService
 import io.github.amandhakar.pinpoint.live.LiveStore
+import io.github.amandhakar.pinpoint.live.Plan
 import io.github.amandhakar.pinpoint.live.Point
 import io.github.amandhakar.pinpoint.live.RerouteThrottle
+import io.github.amandhakar.pinpoint.live.RouteLine
 import io.github.amandhakar.pinpoint.live.ShareCode
 import io.github.amandhakar.pinpoint.live.distanceMeters
 import io.github.amandhakar.pinpoint.live.midpoint
@@ -356,6 +359,19 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         state.searchResults = emptyList()
     }
 
+    override fun showSaved(saved: SavedPlace) {
+        if (state.phase != NavPhase.IDLE) return
+        val title = when (saved.kind) {
+            SavedKind.HOME -> getString(R.string.saved_home)
+            SavedKind.WORK -> getString(R.string.saved_work)
+            SavedKind.OTHER -> saved.label
+        }
+        val pin = saved.asPin(title)
+        val position = LatLng(saved.point.lat, saved.point.lng)
+        dropPin(position, pin.name, pin.address)
+        map.moveTo(position, MY_LOCATION_ZOOM)
+    }
+
     override fun goToSaved(saved: SavedPlace) {
         val title = when (saved.kind) {
             SavedKind.HOME -> getString(R.string.saved_home)
@@ -419,6 +435,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         if (state.pinName != null) {
             state.recentPlaces = recent.add(Place(name, state.pinAddress, Point(pin.latitude, pin.longitude)))
         }
+        heading = name to Point(pin.latitude, pin.longitude)
         state.phase = NavPhase.ROUTING
         guide.navigateTo(pin, name)
     }
@@ -427,8 +444,11 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
 
     override fun onRouteFound() = Unit
 
+    override fun onRouteChanged() = publishPlan()
+
     override fun onGuidanceStarted() {
         state.phase = NavPhase.GUIDING
+        publishPlan(force = true)
         map.setPin(null) // The Navigation SDK draws its own destination marker.
         map.setMeetPoint(null)
         map.setPadding(0, 0, 0, 0)
@@ -437,10 +457,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     }
 
     override fun onGuidanceEnded(arrived: Boolean) {
-        val wasLive = state.liveNavigation
-        state.liveNavigation = false
+        val wasLive = state.liveGoal != null
+        state.liveGoal = null
+        heading = null
         throttle.reset()
         state.phase = NavPhase.IDLE
+        publishPlan(force = true)
         clearPin()
         map.leaveGuidance()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -455,7 +477,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     }
 
     override fun onArrived() {
-        if (!state.liveNavigation) {
+        if (state.liveGoal == null) {
             guide.stop(arrived = true)
             return
         }
@@ -474,13 +496,18 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     override fun onProblem(message: Int) {
         state.phase = if (guide.isGuiding) NavPhase.GUIDING else NavPhase.IDLE
         if (!guide.isGuiding) {
-            state.liveNavigation = false
+            state.liveGoal = null
+            heading = null
             throttle.reset()
         }
         state.say(message)
     }
 
-    // --- Live locations: friend mode and meet in the middle ---------------------------------
+    // --- Live locations: sharing with a friend -----------------------------------------------
+    //
+    // Both people share. Each one can follow the other, meet halfway, or navigate to a place;
+    // the other sees which, and where they're heading. Ending navigation stops following, so
+    // either of them can lead next.
 
     private var unwatch: (() -> Unit)? = null
     private val throttle = RerouteThrottle()
@@ -488,6 +515,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     private var liveTarget: Point? = null
     private var capNoticeShown = false
     private val liveExpiry = Runnable { endLive(R.string.live_expired) }
+
+    /** Where this phone is navigating to a place (not a friend), for the friend to see. */
+    private var heading: Pair<String, Point>? = null
+    private var lastRouteSent = 0L
 
     private fun handleJoinLink(intent: Intent?) {
         val data = intent?.data ?: return
@@ -500,7 +531,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
 
     override fun openLive() {
         state.liveProblem = null
-        state.liveDialog = LiveDialog.Menu
+        state.liveDialog = LiveDialog.Start
     }
 
     override fun chooseLive(dialog: LiveDialog) {
@@ -533,16 +564,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         return true
     }
 
-    override fun startSharing(mode: LiveMode, minutes: Int, name: String) {
+    override fun startSharing(minutes: Int, name: String) {
         if (!readyToShare()) return
         rememberName(name)
         state.liveBusy = true
         state.liveProblem = null
         val code = ShareCode.generate()
         val expiresAt = System.currentTimeMillis() + minutes * 60_000L
-        LiveCloud.create(code, mode, expiresAt) { uid, problem ->
-            state.liveBusy = false
+        LiveCloud.create(code, LiveMode.FOLLOW, expiresAt) { uid, problem ->
             if (uid == null) {
+                state.liveBusy = false
                 state.liveProblem = when (problem) {
                     LiveCloud.CreateProblem.SIGN_IN -> R.string.live_error_sign_in
                     LiveCloud.CreateProblem.DENIED -> R.string.live_error_denied
@@ -550,54 +581,59 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
                 }
                 return@create
             }
-            state.liveDialog = null
-            val live = ActiveLive(code, mode, expiresAt, isOwner = true, sharing = true, name = name)
-            LiveStore.save(this, live)
-            LiveShareService.start(this)
-            beginLive(live)
-            shareCode()
+            // Checks the database has this version's rules, which let your friend share back.
+            LiveCloud.writePlan(code, uid, Plan()) { ok ->
+                state.liveBusy = false
+                if (!ok) {
+                    LiveCloud.leave(code, uid, isOwner = true)
+                    state.liveProblem = R.string.live_error_rules
+                    return@writePlan
+                }
+                state.liveDialog = null
+                val live = ActiveLive(code, LiveMode.FOLLOW, expiresAt, isOwner = true, sharing = true, name = name)
+                LiveStore.save(this, live)
+                LiveShareService.start(this)
+                beginLive(live)
+                shareCode()
+            }
         }
     }
 
-    override fun join(code: String) {
+    override fun join(code: String, name: String) {
         val clean = ShareCode.normalize(code)
         if (clean == null) {
             state.liveProblem = R.string.live_bad_code
             return
         }
+        if (!readyToShare()) return
+        rememberName(name)
         state.liveBusy = true
         state.liveProblem = null
         LiveCloud.fetch(clean) { session ->
-            state.liveBusy = false
             val uid = LiveCloud.currentUid()
             when {
-                session == null || session.expiresAt <= System.currentTimeMillis() ->
+                session == null || session.expiresAt <= System.currentTimeMillis() -> {
+                    state.liveBusy = false
                     state.liveProblem = R.string.live_not_found
-                session.owner == uid -> state.liveProblem = R.string.live_own_code
-                session.mode == LiveMode.FOLLOW -> {
-                    state.liveDialog = null
-                    val live = ActiveLive(clean, LiveMode.FOLLOW, session.expiresAt, isOwner = false, sharing = false, name = state.savedName)
-                    LiveStore.save(this, live)
-                    beginLive(live)
                 }
-                else -> {
-                    // Meeting shares your location too, so it needs your yes first.
-                    val owner = session.members.firstOrNull { it.uid == session.owner }?.name?.takeIf { it.isNotBlank() }
-                    state.liveDialog = LiveDialog.ConsentMeet(clean, owner ?: getString(R.string.your_friend), session.expiresAt)
+                uid == null || session.owner == uid -> {
+                    state.liveBusy = false
+                    state.liveProblem = R.string.live_own_code
+                }
+                else -> LiveCloud.writePlan(clean, uid, Plan()) { ok ->
+                    state.liveBusy = false
+                    if (!ok) {
+                        state.liveProblem = R.string.live_error_rules
+                        return@writePlan
+                    }
+                    state.liveDialog = null
+                    val live = ActiveLive(clean, session.mode, session.expiresAt, isOwner = false, sharing = true, name = name)
+                    LiveStore.save(this, live)
+                    LiveShareService.start(this)
+                    beginLive(live)
                 }
             }
         }
-    }
-
-    override fun acceptMeet(name: String) {
-        val dialog = state.liveDialog as? LiveDialog.ConsentMeet ?: return
-        if (!readyToShare()) return
-        rememberName(name)
-        state.liveDialog = null
-        val live = ActiveLive(dialog.code, LiveMode.MEET, dialog.expiresAt, isOwner = false, sharing = true, name = name)
-        LiveStore.save(this, live)
-        LiveShareService.start(this)
-        beginLive(live)
     }
 
     private fun rememberName(name: String) {
@@ -608,22 +644,18 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     override fun shareCode() {
         val live = state.live ?: return
         val until = DateFormat.getTimeFormat(this).format(Date(live.expiresAt))
-        val text = getString(
-            if (live.mode == LiveMode.FOLLOW) R.string.live_share_text_follow else R.string.live_share_text_meet,
-            until,
-            live.code,
-            ShareCode.pretty(live.code),
-        )
+        val text = getString(R.string.live_share_text, until, live.code, ShareCode.pretty(live.code))
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         runCatching { startActivity(Intent.createChooser(send, getString(R.string.live_share_chooser))) }
     }
 
     private fun beginLive(live: ActiveLive) {
         unwatch?.invoke()
-        state.live = LiveUi(live.code, live.mode, live.isOwner, live.sharing, live.expiresAt)
+        state.live = LiveUi(live.code, live.isOwner, live.sharing, live.expiresAt)
         handler.removeCallbacks(liveExpiry)
         handler.postDelayed(liveExpiry, (live.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
         unwatch = LiveCloud.watch(live.code, onChange = ::onLiveChange, onDenied = { endLive(R.string.live_ended) })
+        publishPlan(force = true)
     }
 
     private fun onLiveChange(session: LiveSession?) {
@@ -634,12 +666,20 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         }
         val uid = LiveCloud.currentUid()
         val friend = session.members.filter { it.uid != uid }.maxByOrNull { it.updatedAt }
+        val plan = friend?.let { session.plans[it.uid] }
+        val friendName = friend?.let { it.name.ifBlank { getString(R.string.your_friend) } }
         friendPoint = friend?.point
         state.live = current.copy(
-            friendName = friend?.let { it.name.ifBlank { getString(R.string.your_friend) } },
+            friendName = friendName,
             friendUpdatedAt = friend?.updatedAt,
+            friendGoal = plan?.goal,
+            friendPlaceName = plan?.placeName?.takeIf { plan.goal == LiveGoal.PLACE },
+            friendPlace = plan?.place?.takeIf { plan.goal == LiveGoal.PLACE },
         )
-        map.setFriend(friend?.point?.toLatLng(), friend?.name)
+        map.setFriend(friend?.point?.toLatLng(), friendName)
+        val place = plan?.place?.takeIf { plan.goal == LiveGoal.PLACE }
+        map.setFriendPlace(place?.toLatLng(), plan?.placeName)
+        map.setFriendRoute(plan?.route?.let { RouteLine.decode(it) }?.map { it.toLatLng() }.orEmpty())
         updateLiveTarget()
     }
 
@@ -648,14 +688,17 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         val live = state.live ?: return
         val friend = friendPoint
         val me = myPoint()
+        val goal = state.liveGoal
         val target = when {
             friend == null -> null
-            live.mode == LiveMode.FOLLOW -> if (live.isOwner) null else friend
-            else -> me?.let { midpoint(it, friend) }
+            goal == LiveGoal.MEET -> me?.let { midpoint(it, friend) }
+            else -> friend
         }
         liveTarget = target
-        map.setMeetPoint(if (live.mode == LiveMode.MEET && !state.liveNavigation) target?.toLatLng() else null)
-        if (!state.liveNavigation || state.phase != NavPhase.GUIDING || target == null) return
+        // Show the point halfway when your friend is heading there and you aren't navigating.
+        val halfway = if (live.friendGoal == LiveGoal.MEET && friend != null && me != null) midpoint(me, friend) else null
+        map.setMeetPoint(if (state.phase == NavPhase.IDLE) halfway?.toLatLng() else null)
+        if (goal == null || state.phase != NavPhase.GUIDING || target == null) return
 
         if (me != null && friend != null && distanceMeters(me, friend) < MET_METERS) {
             guide.stop(arrived = true)
@@ -671,30 +714,76 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         }
     }
 
-    private fun liveTitle(): String {
-        val live = state.live
-        return if (live?.mode == LiveMode.MEET) getString(R.string.meeting_point)
-        else live?.friendName ?: getString(R.string.your_friend)
-    }
+    private fun liveTitle(): String =
+        if (state.liveGoal == LiveGoal.MEET) getString(R.string.meeting_point)
+        else state.live?.friendName ?: getString(R.string.your_friend)
 
-    override fun navigateLive() {
-        val target = liveTarget
-        if (target == null) {
+    override fun followFriend() = navigateLive(LiveGoal.FOLLOW)
+
+    override fun meetHalfway() = navigateLive(LiveGoal.MEET)
+
+    private fun navigateLive(goal: LiveGoal) {
+        if (friendPoint == null) {
             state.say(R.string.live_no_target)
             return
         }
         if (state.phase != NavPhase.IDLE || !readyToNavigate()) return
         clearPin()
-        state.liveNavigation = true
+        state.liveGoal = goal
+        updateLiveTarget()
+        val target = liveTarget ?: run {
+            state.liveGoal = null
+            state.say(R.string.no_location_yet)
+            return
+        }
         capNoticeShown = false
         throttle.started(target, System.currentTimeMillis())
         state.phase = NavPhase.ROUTING
         guide.navigateTo(target.toLatLng(), liveTitle())
     }
 
+    override fun goToFriendPlace() {
+        val live = state.live ?: return
+        val place = live.friendPlace ?: return
+        if (state.phase != NavPhase.IDLE) return
+        val position = place.toLatLng()
+        dropPin(position, live.friendPlaceName)
+        map.moveTo(position, MY_LOCATION_ZOOM)
+    }
+
+    /**
+     * Tells your friend what you're navigating to and the route there, or that you aren't. The
+     * route is sent again when it changes, at most once a minute unless [force]d.
+     */
+    private fun publishPlan(force: Boolean = false) {
+        val live = state.live ?: return
+        if (!live.sharing) return
+        val uid = LiveCloud.currentUid() ?: return
+        val guiding = state.phase == NavPhase.GUIDING
+        val now = System.currentTimeMillis()
+        if (!force && guiding && now - lastRouteSent < ROUTE_EVERY_MS) return
+        lastRouteSent = now
+        val plan = when {
+            !guiding -> Plan()
+            else -> {
+                val route = guide.routePoints()
+                    ?.map { Point(it.latitude, it.longitude) }
+                    ?.let { RouteLine.encode(RouteLine.thin(it)) }
+                val place = heading.takeIf { state.liveGoal == null }
+                Plan(
+                    goal = state.liveGoal ?: LiveGoal.PLACE,
+                    placeName = place?.first,
+                    place = place?.second,
+                    route = route,
+                )
+            }
+        }
+        LiveCloud.writePlan(live.code, uid, plan)
+    }
+
     override fun stopLive() {
         val live = state.live ?: return
-        endLive(if (live.sharing) R.string.live_you_stopped else R.string.live_you_left)
+        endLive(if (live.isOwner) R.string.live_you_stopped else R.string.live_you_left)
     }
 
     /** Sharing stopped from the notification, ran out, or failed. */
@@ -707,12 +796,14 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         unwatch = null
         handler.removeCallbacks(liveExpiry)
         val live = state.live
-        if (state.liveNavigation && guide.isGuiding) guide.stop()
-        state.liveNavigation = false
+        if (state.liveGoal != null && guide.isGuiding) guide.stop()
+        state.liveGoal = null
         throttle.reset()
         friendPoint = null
         liveTarget = null
         map.setFriend(null, null)
+        map.setFriendPlace(null, null)
+        map.setFriendRoute(emptyList())
         map.setMeetPoint(null)
         state.live = null
         if (live != null && live.sharing && stopService) LiveShareService.stop(live.code, live.isOwner)
@@ -780,6 +871,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
 
         /** Closer than this to your friend counts as having met. */
         const val MET_METERS = 150.0
+
+        /** How often a changed route is sent to your friend. */
+        const val ROUTE_EVERY_MS = 60_000L
 
         fun Location.toLatLng() = LatLng(latitude, longitude)
         fun Point.toLatLng() = LatLng(lat, lng)
