@@ -1,0 +1,148 @@
+package io.github.amandhakar.pinpoint.nav
+
+import android.app.Activity
+import android.util.Log
+import androidx.annotation.StringRes
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.libraries.navigation.NavigationApi
+import com.google.android.libraries.navigation.Navigator
+import com.google.android.libraries.navigation.Waypoint
+import io.github.amandhakar.pinpoint.R
+
+/**
+ * Turn-by-turn guidance through the Google Navigation SDK.
+ *
+ * The navigator is created the first time someone starts navigation, not at launch. The first
+ * time, the Navigation SDK shows Google's terms dialog itself; navigation only works once they're
+ * accepted.
+ *
+ * Billing: Google bills each destination set with [Navigator.setDestination]. Starting guidance
+ * and rerouting along the way are free.
+ */
+class Guide(
+    private val activity: Activity,
+    private val listener: Listener,
+) {
+    interface Listener {
+        fun onRouteFound()
+        fun onGuidanceStarted()
+        fun onGuidanceEnded(arrived: Boolean)
+        fun onProblem(@StringRes message: Int)
+    }
+
+    private var navigator: Navigator? = null
+    private var gettingNavigator = false
+    private val waitingForNavigator = mutableListOf<(Navigator) -> Unit>()
+    private val arrivalListener = Navigator.ArrivalListener { finishGuidance(arrived = true) }
+
+    var isGuiding: Boolean = false
+        private set
+
+    /** Plans a route from where the phone is to [destination] and starts guidance. */
+    fun navigateTo(destination: LatLng, title: String) {
+        withNavigator { navigator ->
+            val waypoint = try {
+                Waypoint.builder()
+                    .setLatLng(destination.latitude, destination.longitude)
+                    .setTitle(title)
+                    .build()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Couldn't make a waypoint", e)
+                listener.onProblem(R.string.nav_error_route)
+                return@withNavigator
+            }
+            navigator.setDestination(waypoint).setOnResultListener { status ->
+                if (status == Navigator.RouteStatus.OK) {
+                    listener.onRouteFound()
+                    navigator.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE)
+                    navigator.startGuidance()
+                    isGuiding = true
+                    listener.onGuidanceStarted()
+                } else {
+                    Log.w(TAG, "No route: $status")
+                    listener.onProblem(routeProblem(status))
+                }
+            }
+        }
+    }
+
+    /** Ends guidance and drops the destination. */
+    fun stop() = finishGuidance(arrived = false)
+
+    /** Call when the activity is finishing for good. */
+    fun release() {
+        navigator?.let {
+            it.removeArrivalListener(arrivalListener)
+            if (isGuiding) it.stopGuidance()
+            it.cleanup()
+        }
+        navigator = null
+        isGuiding = false
+    }
+
+    private fun finishGuidance(arrived: Boolean) {
+        navigator?.let {
+            it.stopGuidance()
+            it.clearDestinations()
+        }
+        val wasGuiding = isGuiding
+        isGuiding = false
+        if (wasGuiding || arrived) listener.onGuidanceEnded(arrived)
+    }
+
+    private fun withNavigator(block: (Navigator) -> Unit) {
+        navigator?.let {
+            block(it)
+            return
+        }
+        waitingForNavigator += block
+        if (gettingNavigator) return
+        gettingNavigator = true
+        NavigationApi.getNavigator(
+            activity,
+            object : NavigationApi.NavigatorListener {
+                override fun onNavigatorReady(ready: Navigator) {
+                    gettingNavigator = false
+                    navigator = ready
+                    // Swiping Pinpoint away from recent apps ends guidance and its notification.
+                    ready.setTaskRemovedBehavior(Navigator.TaskRemovedBehavior.QUIT_SERVICE)
+                    ready.addArrivalListener(arrivalListener)
+                    val blocks = waitingForNavigator.toList()
+                    waitingForNavigator.clear()
+                    blocks.forEach { it(ready) }
+                }
+
+                override fun onError(@NavigationApi.ErrorCode errorCode: Int) {
+                    gettingNavigator = false
+                    waitingForNavigator.clear()
+                    Log.w(TAG, "Navigator unavailable: $errorCode")
+                    listener.onProblem(navigatorProblem(errorCode))
+                }
+            },
+        )
+    }
+
+    private companion object {
+        const val TAG = "PinpointGuide"
+
+        @StringRes
+        fun navigatorProblem(errorCode: Int): Int = when (errorCode) {
+            NavigationApi.ErrorCode.NOT_AUTHORIZED -> R.string.nav_error_not_authorized
+            NavigationApi.ErrorCode.TERMS_NOT_ACCEPTED -> R.string.nav_error_terms
+            NavigationApi.ErrorCode.NETWORK_ERROR -> R.string.nav_error_network
+            NavigationApi.ErrorCode.LOCATION_PERMISSION_MISSING -> R.string.nav_error_location_permission
+            else -> R.string.nav_error_unknown
+        }
+
+        @StringRes
+        fun routeProblem(status: Navigator.RouteStatus): Int = when (status) {
+            Navigator.RouteStatus.NO_ROUTE_FOUND -> R.string.nav_error_no_route
+            Navigator.RouteStatus.NETWORK_ERROR -> R.string.nav_error_network
+            Navigator.RouteStatus.LOCATION_DISABLED -> R.string.nav_error_location_off
+            Navigator.RouteStatus.LOCATION_UNKNOWN -> R.string.nav_error_location_unknown
+            Navigator.RouteStatus.QUOTA_CHECK_FAILED -> R.string.nav_error_not_authorized
+            Navigator.RouteStatus.ROUTE_CANCELED -> R.string.nav_error_cancelled
+            else -> R.string.nav_error_route
+        }
+    }
+}
