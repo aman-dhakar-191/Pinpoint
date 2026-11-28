@@ -58,10 +58,18 @@ class PinpointMap(private val view: NavigationView) {
         map?.animateCamera(CameraUpdateFactory.newLatLngZoom(position, zoom))
     }
 
-    /** Switches to the navigation UI, with the camera following the phone. */
+    /**
+     * Switches to the navigation UI, with the camera following the phone. Guidance only starts
+     * after the screen checked for precise location, so the permission is there.
+     */
+    @SuppressLint("MissingPermission")
     fun enterGuidance() {
         view.setNavigationUiEnabled(true)
-        map?.followMyLocation(GoogleMap.CameraPerspective.TILTED)
+        try {
+            map?.followMyLocation(GoogleMap.CameraPerspective.TILTED)
+        } catch (e: SecurityException) {
+            // Permission revoked mid-way: the navigation UI still shows, just without following.
+        }
     }
 
     fun leaveGuidance() {
