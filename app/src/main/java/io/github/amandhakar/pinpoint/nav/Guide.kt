@@ -4,6 +4,7 @@ import android.app.Activity
 import android.util.Log
 import androidx.annotation.StringRes
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.libraries.navigation.AlternateRoutesStrategy
 import com.google.android.libraries.navigation.NavigationApi
 import com.google.android.libraries.navigation.Navigator
 import com.google.android.libraries.navigation.RoutingOptions
@@ -92,7 +93,7 @@ class Guide(
 
     /** One route only: no "Similar ETA" alternatives on the map. */
     private fun routingOptions() =
-        RoutingOptions().alternateRoutesStrategy(RoutingOptions.AlternateRoutesStrategy.SHOW_NONE)
+        RoutingOptions().alternateRoutesStrategy(AlternateRoutesStrategy.SHOW_NONE)
 
     /** Ends guidance and drops the destination. */
     fun stop(arrived: Boolean = false) = finishGuidance(arrived)

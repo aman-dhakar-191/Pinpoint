@@ -65,7 +65,7 @@ class PinpointState {
     var searchQuery by mutableStateOf("")
     var searchResults by mutableStateOf<List<Place>>(emptyList())
     var searchBusy by mutableStateOf(false)
-    @StringRes var searchProblem by mutableStateOf<Int?>(null)
+    var searchProblem by mutableStateOf<Int?>(null)
     var recentPlaces by mutableStateOf<List<Place>>(emptyList())
 
     // Live locations
@@ -73,7 +73,7 @@ class PinpointState {
     var live by mutableStateOf<LiveUi?>(null)
     var liveDialog by mutableStateOf<LiveDialog?>(null)
     var liveBusy by mutableStateOf(false)
-    @StringRes var liveProblem by mutableStateOf<Int?>(null)
+    var liveProblem by mutableStateOf<Int?>(null)
     var savedName by mutableStateOf("")
     /** Navigating to a friend or the meeting point, not a pin. */
     var liveNavigation by mutableStateOf(false)
