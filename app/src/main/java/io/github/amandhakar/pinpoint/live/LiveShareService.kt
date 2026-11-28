@@ -1,0 +1,242 @@
+package io.github.amandhakar.pinpoint.live
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.text.format.DateFormat
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
+import io.github.amandhakar.pinpoint.MainActivity
+import io.github.amandhakar.pinpoint.R
+import java.util.Date
+
+/**
+ * Sends this phone's location to the live session while you share it. Runs as a foreground
+ * service with a notification (with a Stop button), so it keeps going when Pinpoint is in the
+ * background, and stops by itself when the time you picked runs out.
+ *
+ * It only starts from the app while it's on screen, after you chose to share. If Android kills
+ * it, it doesn't restart on its own.
+ */
+class LiveShareService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var active: ActiveLive? = null
+    private var uid: String? = null
+    private var listener: LocationListenerCompat? = null
+    private var lastWriteAt = 0L
+    private val expire = Runnable { finish(notify = true) }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            finish(notify = true)
+            return START_NOT_STICKY
+        }
+        val live = LiveStore.load(this)
+        if (live == null || !live.sharing || !LiveCloud.available || !goForeground(live)) {
+            stopEverything()
+            return START_NOT_STICKY
+        }
+        if (active?.code == live.code) return START_NOT_STICKY
+        stopUpdates()
+        active = live
+        handler.removeCallbacks(expire)
+        handler.postDelayed(expire, (live.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
+        LiveCloud.signIn { id ->
+            if (active?.code != live.code) return@signIn
+            if (id == null) {
+                finish(notify = true)
+            } else {
+                uid = id
+                startUpdates(live, id)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun goForeground(live: ActiveLive): Boolean {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.live_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 1,
+            Intent(this, LiveShareService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val until = DateFormat.getTimeFormat(this).format(Date(live.expiresAt))
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_live)
+            .setContentTitle(getString(R.string.live_notification_title))
+            .setContentText(getString(R.string.live_notification_body, until))
+            .setContentIntent(open)
+            .addAction(0, getString(R.string.live_stop), stop)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+            true
+        } catch (e: RuntimeException) {
+            // No location permission any more, or started from the background.
+            Log.w(TAG, "Couldn't start sharing", e)
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission") // Checked just before.
+    private fun startUpdates(live: ActiveLive, id: String) {
+        val manager = getSystemService(LocationManager::class.java)
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val provider = manager?.let { pickProvider(it, fine) }
+        if (manager == null || provider == null || !(fine || coarse)) {
+            finish(notify = true)
+            return
+        }
+        val newListener = object : LocationListenerCompat {
+            override fun onLocationChanged(location: Location) = write(location)
+        }
+        listener = newListener
+        try {
+            manager.getProviders(true)
+                .mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+                .maxByOrNull { it.time }
+                ?.let { write(it, force = true) }
+            LocationManagerCompat.requestLocationUpdates(
+                manager,
+                provider,
+                LocationRequestCompat.Builder(UPDATE_INTERVAL_MS)
+                    .setMinUpdateDistanceMeters(MIN_MOVE_METERS)
+                    .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
+                    .build(),
+                ContextCompat.getMainExecutor(this),
+                newListener,
+            )
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Location permission gone", e)
+            finish(notify = true)
+        }
+    }
+
+    private fun write(location: Location, force: Boolean = false) {
+        val live = active ?: return
+        val id = uid ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastWriteAt < MIN_WRITE_GAP_MS) return
+        lastWriteAt = now
+        LiveCloud.writeLocation(live.code, id, live.name, Point(location.latitude, location.longitude)) {
+            // Refused: the session ended (deleted or out of time).
+            finish(notify = true)
+        }
+    }
+
+    private fun pickProvider(manager: LocationManager, fine: Boolean): String? {
+        val enabled = manager.getProviders(true)
+        val preferred = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            if (fine) add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+        return preferred.firstOrNull { it in enabled }
+    }
+
+    private fun stopUpdates() {
+        val manager = getSystemService(LocationManager::class.java)
+        listener?.let { l -> manager?.let { LocationManagerCompat.removeUpdates(it, l) } }
+        listener = null
+    }
+
+    /** Stops sharing: removes this phone's location (the whole session if it's yours). */
+    private fun finish(notify: Boolean) {
+        val live = active ?: LiveStore.load(this)
+        val id = uid ?: LiveCloud.currentUid()
+        if (live != null && id != null && LiveCloud.available) LiveCloud.leave(live.code, id, live.isOwner)
+        if (live != null && LiveStore.load(this)?.code == live.code) LiveStore.clear(this)
+        stopEverything()
+        if (notify) onStopped?.invoke()
+    }
+
+    private fun stopEverything() {
+        stopUpdates()
+        handler.removeCallbacks(expire)
+        active = null
+        uid = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        stopUpdates()
+        handler.removeCallbacks(expire)
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "PinpointLive"
+        private const val CHANNEL = "live_location"
+        private const val NOTIFICATION_ID = 7
+        private const val ACTION_STOP = "io.github.amandhakar.pinpoint.STOP_SHARING"
+        private const val UPDATE_INTERVAL_MS = 10_000L
+        private const val MIN_WRITE_GAP_MS = 5_000L
+        private const val MIN_MOVE_METERS = 15f
+
+        @SuppressLint("StaticFieldLeak") // Cleared in onDestroy.
+        private var instance: LiveShareService? = null
+
+        /** Told when sharing stops by itself or from the notification. */
+        var onStopped: (() -> Unit)? = null
+
+        val isRunning: Boolean get() = instance != null
+
+        /** Starts sharing what [LiveStore] holds. Call only while the app is on screen. */
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, LiveShareService::class.java))
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't start the sharing service", e)
+            false
+        }
+
+        /** Stops sharing [code] without telling [onStopped]. */
+        fun stop(code: String, isOwner: Boolean) {
+            val service = instance
+            if (service != null && service.active?.code == code) {
+                service.finish(notify = false)
+            } else {
+                LiveCloud.currentUid()?.let { LiveCloud.leave(code, it, isOwner) }
+            }
+        }
+    }
+}

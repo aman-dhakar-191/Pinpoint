@@ -33,6 +33,7 @@ jobs:
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
       STORE_DISPATCH_TOKEN: ${{ secrets.STORE_DISPATCH_TOKEN }}
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
     steps:
       - name: Only release from main
         if: github.ref != 'refs/heads/main'
@@ -53,6 +54,13 @@ jobs:
           echo "::error::Add the MAPS_API_KEY secret first. See README."
           exit 1
 
+      # Without it friend mode and meet in the middle would be missing from the release.
+      - name: Require Firebase config
+        if: env.GOOGLE_SERVICES_JSON == ''
+        run: |
+          echo "::error::Add the GOOGLE_SERVICES_JSON secret first. See README."
+          exit 1
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # all tags, to find the latest version
@@ -67,6 +75,11 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "Releasing v$VERSION (versionCode $CODE)"
+
+      # Firebase config for friend mode. Never committed: it comes from the repository secret.
+      - name: Add Firebase config
+        if: env.GOOGLE_SERVICES_JSON != ''
+        run: printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
 
       - uses: actions/setup-java@v4
         with:

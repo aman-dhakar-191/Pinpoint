@@ -5,7 +5,12 @@ A map app for Android, built on Google's
 also draws the map.
 
 - Shows where you are (blue dot, re-center button), asking for location permission.
-- Long-press the map to drop a pin, then **Start** for turn-by-turn navigation from where you are.
+- Search for a place, tap a named place on the map, or long-press anywhere to drop a pin. The pin
+  shows the place's name, address and distance; **Start** gives turn-by-turn navigation.
+- Recent destinations show when you open search (kept on the phone only).
+- **With a friend** (the person button): share your live location for 15 minutes, 1 hour or
+  4 hours so a friend can follow you, or **meet in the middle**, where you both share and each of
+  you is guided to the point halfway, which moves as you both move.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
 - Android 8.0 (API 26) or newer
@@ -36,10 +41,47 @@ on the way are free. As of November 2026 the first 1,000 destinations a month ar
 US$25 per 1,000 (see Google's
 [Navigation SDK billing page](https://developers.google.com/maps/documentation/navigation/android-sdk/pricing)).
 The first **Start** shows Google's Navigation terms, which have to be accepted on the phone.
+### Place search
+
+Search uses **Places API (New)** with the same key. Enable it in the Cloud project and add it to
+the key's API restrictions. Typing sends autocomplete requests and picking a result asks only for
+its location (Place Details Essentials); as of November 2026 each has 10,000 free requests a
+month. Without Places on the key, search falls back to Android's built-in geocoder, which is free
+but finds fewer shops and landmarks. Pin names and addresses always come from Android's geocoder,
+and tapping a named place on the map costs nothing.
+
 4. Use it:
    - **Releases:** add it to this repo as the secret `MAPS_API_KEY`
      (*Settings → Secrets and variables → Actions*). The Release workflow stops if it's missing.
    - **Local builds:** add `MAPS_API_KEY=your-key` to `local.properties` (git ignores that file).
+
+## Firebase (friend mode and meet in the middle)
+
+Live locations go through Firebase: anonymous sign-in and a Realtime Database. Nothing is shared
+until someone taps **Share** (or **Share and meet** after joining a meet), a notification with a
+Stop button shows while it's on, and it stops by itself when the time runs out.
+
+1. Create a Firebase project and add an Android app with package `io.github.amandhakar.pinpoint`.
+2. *Authentication → Sign-in method*: enable **Anonymous**.
+3. *Realtime Database → Create database* (Singapore), in locked mode, then paste
+   [`firebase/database.rules.json`](firebase/database.rules.json) into its **Rules** tab and
+   publish. The rules let only someone with a session's code read it, only until it ends, and
+   let each person write only their own location.
+4. Download `google-services.json` and add its whole contents as the repo secret
+   `GOOGLE_SERVICES_JSON`. Never commit the file (git ignores it). Builds without it leave the
+   person button out; the Release workflow stops if it's missing.
+
+Each code is 10 random characters and is the only way into a session. When the person who
+started it stops, the session is deleted. Sessions that end by running out stay in the database
+but can't be read any more; delete old ones in the console if you like.
+
+### Live navigation cost
+
+Following a friend or a meeting point sets a new destination when the target moves, and each
+one is a billable Navigation SDK destination. Pinpoint only moves the route when the target has
+moved at least 100 m and at least 2 minutes have passed, and at most 30 times in one trip. In
+meet in the middle both phones navigate, so both count. Firebase stays within its free Spark
+plan for this kind of use.
 
 ## Releases
 
