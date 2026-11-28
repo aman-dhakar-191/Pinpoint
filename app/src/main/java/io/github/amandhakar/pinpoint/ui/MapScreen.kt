@@ -34,7 +34,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -44,7 +48,12 @@ import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.location.formatLatLng
+import io.github.amandhakar.pinpoint.nav.TravelMode
+import io.github.amandhakar.pinpoint.live.Point
 import io.github.amandhakar.pinpoint.places.Place
+import io.github.amandhakar.pinpoint.places.Saved
+import io.github.amandhakar.pinpoint.places.SavedKind
+import io.github.amandhakar.pinpoint.places.SavedPlace
 import kotlin.math.roundToInt
 
 /** Everything a press on the map screen can ask for. MainActivity does the work. */
@@ -62,6 +71,18 @@ interface MapActions {
     fun searchChanged(query: String)
     fun pickPlace(place: Place)
     fun clearRecentPlaces()
+
+    /** Saves the pin as [kind], named [label] when it's not Home or Work. */
+    fun savePin(kind: SavedKind, label: String)
+    fun removeSaved(saved: SavedPlace)
+    fun renameSaved(saved: SavedPlace, label: String)
+
+    /** Searches for a place to save as Home or Work; the next place picked is saved. */
+    fun chooseSavedPlace(kind: SavedKind)
+
+    /** Drops the pin on [saved] and starts navigating there straight away. */
+    fun goToSaved(saved: SavedPlace)
+    fun chooseTravelMode(mode: TravelMode)
 
     /** How much of the map the overlay covers at the top and bottom, in pixels. */
     fun overlayInsets(top: Int, bottom: Int)
@@ -267,14 +288,36 @@ internal fun InfoCard(
 @Composable
 private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: MapActions) {
     val routing = state.phase == NavPhase.ROUTING
+    val savedHere = Saved.at(state.savedPlaces, Point(lat, lng))
+    var saving by rememberSaveable { mutableStateOf(false) }
+    if (saving) {
+        SaveDialog(
+            pinName = state.pinName,
+            existing = savedHere,
+            saved = state.savedPlaces,
+            onSave = { kind, label ->
+                saving = false
+                actions.savePin(kind, label)
+            },
+            onRemove = {
+                saving = false
+                actions.removeSaved(it)
+            },
+            onDismiss = { saving = false },
+        )
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Place, contentDescription = null)
+                if (savedHere != null) {
+                    SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Filled.Place, contentDescription = null)
+                }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        state.pinName ?: stringResource(R.string.dropped_pin),
+                        savedHere?.let { savedTitle(it) } ?: state.pinName ?: stringResource(R.string.dropped_pin),
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -294,11 +337,17 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
             Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TextButton(onClick = { saving = true }, enabled = !routing) {
+                    Text(stringResource(if (savedHere == null) R.string.save else R.string.saved_edit))
+                }
+                Spacer(Modifier.weight(1f))
                 TextButton(onClick = actions::clearPin, enabled = !routing) { Text(stringResource(R.string.clear_pin)) }
                 Button(onClick = actions::startNavigation, enabled = !routing) {
                     if (routing) {

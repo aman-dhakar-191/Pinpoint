@@ -8,6 +8,15 @@ also draws the map.
 - Search for a place, tap a named place on the map, or long-press anywhere to drop a pin. The pin
   shows the place's name, address and distance; **Start** gives turn-by-turn navigation.
 - Recent destinations show when you open search (kept on the phone only).
+- **Saved places**: Home, Work and places of your own, saved from a pin (**Save**) or by searching
+  from **Add home** / **Add work**. They show at the top of search; the arrow starts navigation in
+  one tap, and the menu renames, changes or removes them. Kept on the phone only.
+- **Travel mode**: Car, Two-wheeler or Walk, picked on the pin card before **Start** and
+  remembered. Cycling is left out because Google doesn't offer cycling routes in India.
+- **Live Updates**: on Android 16, navigation (next turn, distance to it, time left) and live
+  sharing show as Live Updates, a chip in the status bar. Older Android shows them as ordinary
+  ongoing notifications. Whether a phone maker's own island (such as Xiaomi's) picks them up is
+  up to the phone.
 - **With a friend** (the person button): share your live location for 15 minutes, 1 hour or
   4 hours so a friend can follow you, or **meet in the middle**, where you both share and each of
   you is guided to the point halfway, which moves as you both move.

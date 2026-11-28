@@ -119,4 +119,52 @@
     <string name="live_channel">Live location</string>
     <string name="live_notification_title">Sharing your live location</string>
     <string name="live_notification_body">Until %1$s</string>
+
+    <!-- Saved places -->
+    <string name="save">Save</string>
+    <string name="saved_edit">Saved</string>
+    <string name="save_title">Save this place</string>
+    <string name="save_edit_title">Saved place</string>
+    <string name="saved_home">Home</string>
+    <string name="saved_work">Work</string>
+    <string name="save_other">Other</string>
+    <string name="save_name">Name</string>
+    <string name="save_replaces_home">This replaces your current home.</string>
+    <string name="save_replaces_work">This replaces your current work place.</string>
+    <string name="saved_section">Saved</string>
+    <string name="add_home">Add home</string>
+    <string name="add_work">Add work</string>
+    <string name="add_saved_hint">Set it once, then go there in one tap</string>
+    <string name="search_hint_home">Search for your home</string>
+    <string name="search_hint_work">Search for your work place</string>
+    <string name="choose_home_note">Pick your home from the results. You can also long-press it on the map and tap Save.</string>
+    <string name="choose_work_note">Pick your work place from the results. You can also long-press it on the map and tap Save.</string>
+    <string name="saved_go">Navigate to %1$s</string>
+    <string name="saved_more">More options for %1$s</string>
+    <string name="saved_rename">Rename</string>
+    <string name="saved_change">Change</string>
+    <string name="saved_remove">Remove</string>
+    <string name="saved_home_done">Home saved</string>
+    <string name="saved_work_done">Work saved</string>
+    <string name="saved_done">Place saved</string>
+    <string name="saved_removed">Removed from saved places</string>
+
+    <!-- Travel modes -->
+    <string name="mode_car">Car</string>
+    <string name="mode_two_wheeler">Two-wheeler</string>
+    <string name="mode_walk">Walk</string>
+
+    <!-- Navigation notification -->
+    <string name="nav_channel">Navigation</string>
+    <string name="nav_navigating">Navigating</string>
+    <string name="nav_heading_to">To %1$s</string>
+    <string name="nav_in_distance">In %1$s, %2$s</string>
+    <string name="nav_continue">continue on the route</string>
+    <string name="nav_rerouting">Finding a new route</string>
+    <string name="nav_rerouting_short">Rerouting</string>
+    <string name="nav_minutes">%1$d min</string>
+    <string name="nav_hours_minutes">%1$d h %2$d min</string>
+    <string name="nav_left">%1$s · %2$s left</string>
+    <string name="live_notification_meet_title">Meeting in the middle</string>
+    <string name="live_notification_short">Sharing</string>
 </resources>

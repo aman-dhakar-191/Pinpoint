@@ -43,6 +43,11 @@ class Guide(
     var isGuiding: Boolean = false
         private set
 
+    /** Used for the next route, including a retarget. */
+    var travelMode: TravelMode = TravelMode.CAR
+
+    private var notification: NavNotification? = null
+
     /** Plans a route from where the phone is to [destination] and starts guidance. */
     fun navigateTo(destination: LatLng, title: String) {
         withNavigator { navigator ->
@@ -51,6 +56,8 @@ class Guide(
                 if (status == Navigator.RouteStatus.OK) {
                     listener.onRouteFound()
                     navigator.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE)
+                    notification?.destination = title
+                    followTurns(navigator)
                     navigator.startGuidance()
                     isGuiding = true
                     listener.onGuidanceStarted()
@@ -72,6 +79,7 @@ class Guide(
         val waypoint = waypoint(destination, title) ?: return
         navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
             if (status == Navigator.RouteStatus.OK) {
+                notification?.destination = title
                 if (!navigator.isGuidanceRunning) navigator.startGuidance()
             } else {
                 Log.w(TAG, "No route to the new target: $status")
@@ -93,7 +101,34 @@ class Guide(
 
     /** One route only: no "Similar ETA" alternatives on the map. */
     private fun routingOptions() =
-        RoutingOptions().alternateRoutesStrategy(AlternateRoutesStrategy.SHOW_NONE)
+        RoutingOptions()
+            .travelMode(travelMode.sdkMode)
+            .alternateRoutesStrategy(AlternateRoutesStrategy.SHOW_NONE)
+
+    /**
+     * Replaces the Navigation SDK's notification with [NavNotification]. It must happen before
+     * the navigator is created, and only once while the app runs.
+     */
+    private fun useOwnNotification() {
+        val app = activity.application
+        notification = shared ?: try {
+            NavNotification(app).also {
+                NavigationApi.initForegroundServiceManagerProvider(app, NavNotification.NOTIFICATION_ID, it)
+                shared = it
+            }
+        } catch (e: RuntimeException) {
+            // Already set up earlier in this process, or not supported: keep the SDK's notification.
+            Log.w(TAG, "Keeping the Navigation SDK's notification", e)
+            null
+        }
+    }
+
+    /** Sends the next turn and the time left to [NavInfoService] for the notification. */
+    private fun followTurns(navigator: Navigator) {
+        if (notification == null) return
+        val ok = navigator.registerServiceForNavUpdates(activity.packageName, NavInfoService::class.java.name, 1)
+        if (!ok) Log.w(TAG, "Couldn't follow turns for the notification")
+    }
 
     /** Ends guidance and drops the destination. */
     fun stop(arrived: Boolean = false) = finishGuidance(arrived)
@@ -113,6 +148,7 @@ class Guide(
         navigator?.let {
             it.stopGuidance()
             it.clearDestinations()
+            it.unregisterServiceForNavUpdates()
         }
         val wasGuiding = isGuiding
         isGuiding = false
@@ -127,6 +163,7 @@ class Guide(
         waitingForNavigator += block
         if (gettingNavigator) return
         gettingNavigator = true
+        useOwnNotification()
         NavigationApi.getNavigator(
             activity,
             object : NavigationApi.NavigatorListener {
@@ -153,6 +190,9 @@ class Guide(
 
     private companion object {
         const val TAG = "PinpointGuide"
+
+        // The SDK takes one notification provider per process, so it outlives the activity.
+        @Volatile var shared: NavNotification? = null
 
         @StringRes
         fun navigatorProblem(errorCode: Int): Int = when (errorCode) {
