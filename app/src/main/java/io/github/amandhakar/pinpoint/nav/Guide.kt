@@ -4,8 +4,10 @@ import android.app.Activity
 import android.util.Log
 import androidx.annotation.StringRes
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.libraries.navigation.AlternateRoutesStrategy
 import com.google.android.libraries.navigation.NavigationApi
 import com.google.android.libraries.navigation.Navigator
+import com.google.android.libraries.navigation.RoutingOptions
 import com.google.android.libraries.navigation.Waypoint
 import io.github.amandhakar.pinpoint.R
 
@@ -16,8 +18,8 @@ import io.github.amandhakar.pinpoint.R
  * time, the Navigation SDK shows Google's terms dialog itself; navigation only works once they're
  * accepted.
  *
- * Billing: Google bills each destination set with [Navigator.setDestination]. Starting guidance
- * and rerouting along the way are free.
+ * Billing: Google bills each destination set with [Navigator.setDestination], including each
+ * [retarget] towards a friend who moved. Starting guidance and rerouting along the way are free.
  */
 class Guide(
     private val activity: Activity,
@@ -28,12 +30,15 @@ class Guide(
         fun onGuidanceStarted()
         fun onGuidanceEnded(arrived: Boolean)
         fun onProblem(@StringRes message: Int)
+
+        /** Reached the destination. Call [stop] to finish, or [retarget] to keep going. */
+        fun onArrived()
     }
 
     private var navigator: Navigator? = null
     private var gettingNavigator = false
     private val waitingForNavigator = mutableListOf<(Navigator) -> Unit>()
-    private val arrivalListener = Navigator.ArrivalListener { finishGuidance(arrived = true) }
+    private val arrivalListener = Navigator.ArrivalListener { if (isGuiding) listener.onArrived() }
 
     var isGuiding: Boolean = false
         private set
@@ -41,17 +46,8 @@ class Guide(
     /** Plans a route from where the phone is to [destination] and starts guidance. */
     fun navigateTo(destination: LatLng, title: String) {
         withNavigator { navigator ->
-            val waypoint = try {
-                Waypoint.builder()
-                    .setLatLng(destination.latitude, destination.longitude)
-                    .setTitle(title)
-                    .build()
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "Couldn't make a waypoint", e)
-                listener.onProblem(R.string.nav_error_route)
-                return@withNavigator
-            }
-            navigator.setDestination(waypoint).setOnResultListener { status ->
+            val waypoint = waypoint(destination, title) ?: return@withNavigator
+            navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
                 if (status == Navigator.RouteStatus.OK) {
                     listener.onRouteFound()
                     navigator.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE)
@@ -66,8 +62,41 @@ class Guide(
         }
     }
 
+    /**
+     * Moves the destination while guiding, for a target that moves (a friend, a meeting point).
+     * Each call is a new billable destination, so callers throttle it.
+     */
+    fun retarget(destination: LatLng, title: String) {
+        val navigator = navigator ?: return
+        if (!isGuiding) return
+        val waypoint = waypoint(destination, title) ?: return
+        navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
+            if (status == Navigator.RouteStatus.OK) {
+                if (!navigator.isGuidanceRunning) navigator.startGuidance()
+            } else {
+                Log.w(TAG, "No route to the new target: $status")
+                listener.onProblem(routeProblem(status))
+            }
+        }
+    }
+
+    private fun waypoint(destination: LatLng, title: String): Waypoint? = try {
+        Waypoint.builder()
+            .setLatLng(destination.latitude, destination.longitude)
+            .setTitle(title)
+            .build()
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Couldn't make a waypoint", e)
+        listener.onProblem(R.string.nav_error_route)
+        null
+    }
+
+    /** One route only: no "Similar ETA" alternatives on the map. */
+    private fun routingOptions() =
+        RoutingOptions().alternateRoutesStrategy(AlternateRoutesStrategy.SHOW_NONE)
+
     /** Ends guidance and drops the destination. */
-    fun stop() = finishGuidance(arrived = false)
+    fun stop(arrived: Boolean = false) = finishGuidance(arrived)
 
     /** Call when the activity is finishing for good. */
     fun release() {

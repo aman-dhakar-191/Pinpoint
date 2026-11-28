@@ -3,6 +3,7 @@ package io.github.amandhakar.pinpoint.ui
 import android.annotation.SuppressLint
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.Marker
@@ -21,9 +22,17 @@ class PinpointMap(private val view: NavigationView) {
     private var pin: Marker? = null
     private var wantedPin: LatLng? = null
     private var wantMyLocation = false
+    private var friend: Marker? = null
+    private var wantedFriend: Pair<LatLng, String>? = null
+    private var meetPoint: Marker? = null
+    private var wantedMeetPoint: LatLng? = null
+    private var padding = IntArray(4)
 
     /** Set by the screen: someone long-pressed the map here. */
     var onLongPress: (LatLng) -> Unit = {}
+
+    /** Set by the screen: someone tapped a named place on the map (a shop, a landmark). */
+    var onPlaceTap: (position: LatLng, name: String) -> Unit = { _, _ -> }
 
     init {
         view.setNavigationUiEnabled(false)
@@ -37,8 +46,12 @@ class PinpointMap(private val view: NavigationView) {
             ready.uiSettings.isMyLocationButtonEnabled = false
             ready.uiSettings.isMapToolbarEnabled = false
             ready.setOnMapLongClickListener { onLongPress(it) }
+            ready.setOnPoiClickListener { poi -> onPlaceTap(poi.latLng, poi.name) }
+            applyPadding()
             applyMyLocation()
             applyPin()
+            applyFriend()
+            applyMeetPoint()
         }
     }
 
@@ -52,6 +65,29 @@ class PinpointMap(private val view: NavigationView) {
     fun setPin(position: LatLng?) {
         wantedPin = position
         applyPin()
+    }
+
+    /** A friend sharing their location, or null to remove them. */
+    fun setFriend(position: LatLng?, name: String?) {
+        wantedFriend = position?.let { it to name.orEmpty() }
+        applyFriend()
+    }
+
+    /** The point halfway between you and your friend, or null. */
+    fun setMeetPoint(position: LatLng?) {
+        wantedMeetPoint = position
+        applyMeetPoint()
+    }
+
+    /**
+     * Keeps the Google logo, the compass and the camera's centre clear of what the screen draws on
+     * top of the map. Sizes are in pixels.
+     */
+    fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+        val wanted = intArrayOf(left, top, right, bottom)
+        if (wanted.contentEquals(padding)) return
+        padding = wanted
+        applyPadding()
     }
 
     fun moveTo(position: LatLng, zoom: Float) {
@@ -88,6 +124,46 @@ class PinpointMap(private val view: NavigationView) {
     private fun applyMyLocation() {
         val map = map ?: return
         runCatching { map.isMyLocationEnabled = wantMyLocation }
+    }
+
+    private fun applyPadding() {
+        map?.setPadding(padding[0], padding[1], padding[2], padding[3])
+    }
+
+    private fun applyFriend() {
+        val map = map ?: return
+        val wanted = wantedFriend
+        if (wanted == null) {
+            friend?.remove()
+            friend = null
+        } else if (friend == null) {
+            friend = map.addMarker(
+                MarkerOptions()
+                    .position(wanted.first)
+                    .title(wanted.second)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)),
+            )
+        } else {
+            friend?.position = wanted.first
+            friend?.title = wanted.second
+        }
+    }
+
+    private fun applyMeetPoint() {
+        val map = map ?: return
+        val wanted = wantedMeetPoint
+        if (wanted == null) {
+            meetPoint?.remove()
+            meetPoint = null
+        } else if (meetPoint == null) {
+            meetPoint = map.addMarker(
+                MarkerOptions()
+                    .position(wanted)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN)),
+            )
+        } else {
+            meetPoint?.position = wanted
+        }
     }
 
     private fun applyPin() {

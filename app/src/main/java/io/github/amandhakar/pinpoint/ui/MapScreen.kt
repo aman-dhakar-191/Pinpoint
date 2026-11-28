@@ -1,25 +1,24 @@
 package io.github.amandhakar.pinpoint.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,6 +26,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -37,13 +37,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.google.android.libraries.navigation.NavigationView
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.location.formatLatLng
+import io.github.amandhakar.pinpoint.places.Place
+import kotlin.math.roundToInt
 
 /** Everything a press on the map screen can ask for. MainActivity does the work. */
 interface MapActions {
@@ -54,14 +56,27 @@ interface MapActions {
     fun startNavigation()
     fun clearPin()
     fun endNavigation()
+
+    fun openSearch()
+    fun closeSearch()
+    fun searchChanged(query: String)
+    fun pickPlace(place: Place)
+    fun clearRecentPlaces()
+
+    /** How much of the map the overlay covers at the top and bottom, in pixels. */
+    fun overlayInsets(top: Int, bottom: Int)
 }
 
+/**
+ * Everything drawn on top of the map. The map itself (the Navigation SDK's view) sits underneath
+ * in a plain Android layout; taps that land on no card or button go through to it.
+ */
 @Composable
-fun MapScreen(
-    navigationView: NavigationView,
+fun MapOverlay(
     state: PinpointState,
     hasMapsKey: Boolean,
     actions: MapActions,
+    liveActions: LiveActions,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val message = state.message
@@ -70,36 +85,40 @@ fun MapScreen(
         if (messageText != null) snackbar.showSnackbar(messageText)
     }
 
-    BackHandler(enabled = state.phase == NavPhase.GUIDING) { actions.endNavigation() }
-    BackHandler(enabled = state.phase == NavPhase.IDLE && state.pin != null) { actions.clearPin() }
+    val guiding = state.phase == NavPhase.GUIDING
+    BackHandler(enabled = guiding) { actions.endNavigation() }
+    BackHandler(enabled = !guiding && state.pin != null && !state.searching) { actions.clearPin() }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
-        AndroidView(factory = { navigationView }, modifier = Modifier.fillMaxSize())
+    val topHeight = remember { intArrayOf(0) }
+    val bottomHeight = remember { intArrayOf(0) }
+    fun report() = actions.overlayInsets(topHeight[0], bottomHeight[0])
 
-        Column(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (!hasMapsKey) {
-                InfoCard(
-                    title = stringResource(R.string.missing_key_title),
-                    body = stringResource(R.string.missing_key_body),
-                )
-            }
-            if (state.phase != NavPhase.GUIDING && !state.locationCardHidden) {
-                LocationCard(state, actions)
+    Box(Modifier.fillMaxSize()) {
+        if (!guiding) {
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .onSizeChanged {
+                        topHeight[0] = it.height
+                        report()
+                    },
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (hasMapsKey) SearchBar(onClick = actions::openSearch)
+                if (!hasMapsKey) {
+                    InfoCard(
+                        title = stringResource(R.string.missing_key_title),
+                        body = stringResource(R.string.missing_key_body),
+                    )
+                }
+                if (!state.locationCardHidden) LocationCard(state, actions)
+                state.live?.let { LiveCard(it, liveActions) }
             }
         }
 
-        if (state.phase == NavPhase.GUIDING) {
+        if (guiding) {
             ExtendedFloatingActionButton(
                 onClick = actions::endNavigation,
                 icon = { Icon(Icons.Filled.Close, contentDescription = null) },
@@ -113,21 +132,26 @@ fun MapScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .onSizeChanged {
+                        bottomHeight[0] = it.height
+                        report()
+                    },
                 horizontalAlignment = Alignment.End,
             ) {
+                if (state.liveAvailable && state.live == null) {
+                    SmallFloatingActionButton(onClick = liveActions::openLive) {
+                        Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.people))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 FloatingActionButton(onClick = actions::recenter) {
                     Icon(Icons.Filled.LocationOn, contentDescription = stringResource(R.string.my_location))
                 }
                 Spacer(Modifier.height(12.dp))
                 val pin = state.pin
                 if (pin != null) {
-                    PinCard(
-                        coordinates = formatLatLng(pin.latitude, pin.longitude),
-                        routing = state.phase == NavPhase.ROUTING,
-                        onStart = actions::startNavigation,
-                        onClear = actions::clearPin,
-                    )
+                    PinCard(state, pin.latitude, pin.longitude, actions)
                 } else if (!state.droppedAPin && hasMapsKey) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
@@ -144,12 +168,42 @@ fun MapScreen(
             }
         }
 
+        if (state.searching) SearchPanel(state, actions)
+
         SnackbarHost(
             snackbar,
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (state.phase == NavPhase.GUIDING) 112.dp else 0.dp),
+                .padding(bottom = if (guiding) 112.dp else 0.dp),
         )
+    }
+
+    LaunchedEffect(guiding) {
+        // During guidance the Navigation SDK lays out its own header and footer.
+        if (guiding) actions.overlayInsets(0, 0) else report()
+    }
+
+    LiveDialogs(state, liveActions)
+}
+
+@Composable
+private fun SearchBar(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, contentDescription = null)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                stringResource(R.string.search_hint),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -183,7 +237,7 @@ private fun LocationCard(state: PinpointState, actions: MapActions) {
 }
 
 @Composable
-private fun InfoCard(
+internal fun InfoCard(
     title: String,
     body: String,
     action: String? = null,
@@ -211,15 +265,33 @@ private fun InfoCard(
 }
 
 @Composable
-private fun PinCard(coordinates: String, routing: Boolean, onStart: () -> Unit, onClear: () -> Unit) {
+private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: MapActions) {
+    val routing = state.phase == NavPhase.ROUTING
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Place, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text(stringResource(R.string.dropped_pin), style = MaterialTheme.typography.titleMedium)
-                    Text(coordinates, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        state.pinName ?: stringResource(R.string.dropped_pin),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        state.pinAddress ?: formatLatLng(lat, lng),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    state.pinDistance?.let {
+                        Text(
+                            distanceText(it),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
             Row(
@@ -227,8 +299,8 @@ private fun PinCard(coordinates: String, routing: Boolean, onStart: () -> Unit, 
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onClear, enabled = !routing) { Text(stringResource(R.string.clear_pin)) }
-                Button(onClick = onStart, enabled = !routing) {
+                TextButton(onClick = actions::clearPin, enabled = !routing) { Text(stringResource(R.string.clear_pin)) }
+                Button(onClick = actions::startNavigation, enabled = !routing) {
                     if (routing) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
@@ -241,3 +313,11 @@ private fun PinCard(coordinates: String, routing: Boolean, onStart: () -> Unit, 
         }
     }
 }
+
+@Composable
+internal fun distanceText(meters: Double): String =
+    if (meters < 1000) {
+        stringResource(R.string.distance_m, ((meters / 10).roundToInt() * 10).coerceAtLeast(10))
+    } else {
+        stringResource(R.string.distance_km, String.format("%.1f", meters / 1000))
+    }

@@ -39,4 +39,82 @@
     <string name="nav_error_cancelled">Route cancelled.</string>
     <string name="nav_error_route">Couldn\'t plan a route to that pin.</string>
     <string name="nav_error_unknown">Navigation couldn\'t start. Try again.</string>
+
+    <string name="cancel">Cancel</string>
+    <string name="distance_m">%1$d m away</string>
+    <string name="distance_km">%1$s km away</string>
+    <string name="looking_up_place">Looking up this place</string>
+
+    <!-- Search -->
+    <string name="search_hint">Search for a place</string>
+    <string name="search_recent">Recent</string>
+    <string name="search_no_results">No places found</string>
+    <string name="search_failed">Search didn\'t work. Check your connection and try again.</string>
+    <string name="search_clear_recent">Clear recent places</string>
+    <string name="back">Back</string>
+
+    <!-- Live locations: friend mode and meet in the middle -->
+    <string name="people">Share location or meet a friend</string>
+    <string name="live_menu_title">With a friend</string>
+    <string name="live_menu_share">Share my live location</string>
+    <string name="live_menu_share_body">A friend sees where you are and can navigate to you.</string>
+    <string name="live_menu_meet">Meet in the middle</string>
+    <string name="live_menu_meet_body">You both share, and each of you is guided to the point halfway.</string>
+    <string name="live_menu_join">Join with a code</string>
+    <string name="live_menu_join_body">Follow a friend, or meet them, with the code they sent you.</string>
+
+    <string name="share_title">Share your live location</string>
+    <string name="share_body">Anyone you give the code to sees where you are until you stop or the time runs out. A notification shows while it\'s on.</string>
+    <string name="meet_title">Meet in the middle</string>
+    <string name="meet_body">You and the friend you send the code to share live locations until either of you stops or the time runs out, and each of you is guided to the point halfway.</string>
+    <string name="your_name">Your name, shown to your friend</string>
+    <string name="for_15_min">15 min</string>
+    <string name="for_1_hour">1 hour</string>
+    <string name="for_4_hours">4 hours</string>
+    <string name="share_start">Share</string>
+
+    <string name="join_title">Join with a code</string>
+    <string name="join_code">Code</string>
+    <string name="join">Join</string>
+
+    <string name="consent_title">Meet %1$s in the middle?</string>
+    <string name="consent_body">This shares your live location with %1$s until %2$s or until you stop, and guides you both to the point halfway.</string>
+    <string name="consent_accept">Share and meet</string>
+
+    <string name="your_friend">Your friend</string>
+    <string name="meeting_point">Meeting point</string>
+    <string name="live_sharing_title">Sharing your live location</string>
+    <string name="live_sharing_body">Until %1$s. Code %2$s</string>
+    <string name="live_until">Until %1$s</string>
+    <string name="live_last_update">Last update %1$s</string>
+    <string name="live_following_title">Following %1$s</string>
+    <string name="live_waiting_location">Waiting for your friend\'s location</string>
+    <string name="live_meet_waiting_title">Waiting for your friend to join</string>
+    <string name="live_meet_title">Meeting %1$s in the middle</string>
+    <string name="live_share_code">Send code</string>
+    <string name="live_navigate">Navigate</string>
+    <string name="live_stop">Stop</string>
+    <string name="live_leave">Leave</string>
+    <string name="live_share_text_follow">I\'m sharing my live location on Pinpoint until %1$s. Open pinpoint://join/%2$s or enter the code %3$s in Pinpoint.</string>
+    <string name="live_share_text_meet">Let\'s meet in the middle with Pinpoint (until %1$s). Open pinpoint://join/%2$s or enter the code %3$s in Pinpoint.</string>
+    <string name="live_share_chooser">Send the code</string>
+
+    <string name="live_needs_location">Sharing needs location permission.</string>
+    <string name="live_needs_location_on">Turn on location to share it.</string>
+    <string name="live_error_create">Couldn\'t start sharing. Check your connection and try again.</string>
+    <string name="live_bad_code">That code doesn\'t look right. It has 10 letters and numbers.</string>
+    <string name="live_not_found">No live location with that code. It may have ended.</string>
+    <string name="live_own_code">That\'s your own code.</string>
+    <string name="live_ended">Your friend stopped sharing.</string>
+    <string name="live_expired">Live location time is up.</string>
+    <string name="live_you_stopped">You stopped sharing.</string>
+    <string name="live_you_left">You left.</string>
+    <string name="live_sharing_stopped">Sharing stopped.</string>
+    <string name="live_met">You\'ve met.</string>
+    <string name="live_no_target">Your friend\'s location isn\'t in yet.</string>
+    <string name="live_cap_reached">Route updates paused for this trip to keep navigation within the free tier. End and tap Navigate to update.</string>
+
+    <string name="live_channel">Live location</string>
+    <string name="live_notification_title">Sharing your live location</string>
+    <string name="live_notification_body">Until %1$s</string>
 </resources>

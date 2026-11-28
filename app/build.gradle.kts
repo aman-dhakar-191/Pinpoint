@@ -21,6 +21,22 @@ val mapsApiKey: String = System.getenv("MAPS_API_KEY")?.takeIf { it.isNotBlank()
     ?: localProperties.getProperty("MAPS_API_KEY")?.takeIf { it.isNotBlank() }
     ?: ""
 
+// Firebase (friend mode and meet in the middle). google-services.json is never committed: CI
+// writes it from the GOOGLE_SERVICES_JSON repository secret. Without it the app builds without
+// the people features.
+val googleServicesFile = file("google-services.json")
+val hasFirebase = googleServicesFile.exists()
+val firebaseDbUrl: String = if (hasFirebase) {
+    @Suppress("UNCHECKED_CAST")
+    val json = groovy.json.JsonSlurper().parse(googleServicesFile) as Map<String, Any?>
+    val info = json["project_info"] as Map<String, Any?>
+    (info["firebase_url"] as String?)?.takeIf { it.isNotBlank() }
+        // The database was created in Singapore (asia-southeast1).
+        ?: "https://${info["project_id"]}-default-rtdb.asia-southeast1.firebasedatabase.app"
+} else {
+    ""
+}
+
 android {
     namespace = "io.github.amandhakar.pinpoint"
     compileSdk = 36
@@ -34,6 +50,10 @@ android {
 
         manifestPlaceholders["mapsApiKey"] = mapsApiKey
         buildConfigField("boolean", "HAS_MAPS_KEY", mapsApiKey.isNotEmpty().toString())
+        // Places search calls Google's web API with the same key (see places/PlaceSearch.kt).
+        buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
+        buildConfigField("boolean", "HAS_FIREBASE", hasFirebase.toString())
+        buildConfigField("String", "FIREBASE_DB_URL", "\"$firebaseDbUrl\"")
     }
 
     signingConfigs {
@@ -121,9 +141,20 @@ dependencies {
     implementation("com.google.android.datatransport:transport-runtime:3.1.4")
     implementation("joda-time:joda-time:2.10.14")
     implementation("com.google.guava:guava:31.0.1-android")
+    // Firebase: anonymous sign-in and Realtime Database for sharing live locations.
+    implementation(platform("com.google.firebase:firebase-bom:33.16.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-database")
+
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    // The real org.json for unit tests (android.jar only has stubs).
+    testImplementation("org.json:json:20240303")
+}
+
+if (hasFirebase) {
+    apply(plugin = "com.google.gms.google-services")
 }

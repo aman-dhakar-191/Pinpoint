@@ -1,0 +1,29 @@
+{
+  "rules": {
+    "sessions": {
+      "$code": {
+        ".read": "auth != null && data.child('meta/expiresAt').val() > now",
+        ".write": "auth != null && !newData.exists() && data.child('meta/owner').val() === auth.uid",
+        "meta": {
+          ".write": "auth != null && newData.exists() && newData.child('owner').val() === auth.uid && (!data.exists() || data.child('owner').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['owner', 'mode', 'expiresAt'])",
+          "owner": { ".validate": "newData.isString()" },
+          "mode": { ".validate": "newData.val() === 'follow' || newData.val() === 'meet'" },
+          "expiresAt": { ".validate": "newData.isNumber() && newData.val() > now && newData.val() <= now + 15000000" },
+          "$other": { ".validate": false }
+        },
+        "members": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('sessions').child($code).child('meta/expiresAt').val() > now && (root.child('sessions').child($code).child('meta/owner').val() === auth.uid || root.child('sessions').child($code).child('meta/mode').val() === 'meet')))",
+            ".validate": "newData.hasChildren(['name', 'lat', 'lng', 'updatedAt'])",
+            "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
+            "lat": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
+            "lng": { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
+            "updatedAt": { ".validate": "newData.val() === now" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    }
+  }
+}
