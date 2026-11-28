@@ -25,8 +25,8 @@ object RouteLine {
         for (p in points) {
             val lat = (p.lat * 1e5).roundToLong()
             val lng = (p.lng * 1e5).roundToLong()
-            append(lat - lastLat)
-            append(lng - lastLng)
+            appendValue(lat - lastLat)
+            appendValue(lng - lastLng)
             lastLat = lat
             lastLng = lng
         }
@@ -50,7 +50,7 @@ object RouteLine {
         return points
     }
 
-    private fun StringBuilder.append(delta: Long) {
+    private fun StringBuilder.appendValue(delta: Long) {
         var value = if (delta < 0) (delta shl 1).inv() else delta shl 1
         while (value >= 0x20) {
             append(((0x20 or (value and 0x1f).toInt()) + 63).toChar())
