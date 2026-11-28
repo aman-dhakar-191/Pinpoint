@@ -44,6 +44,12 @@ import io.github.amandhakar.pinpoint.nav.Guide
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.PlaceSearch
 import io.github.amandhakar.pinpoint.places.RecentPlaces
+import io.github.amandhakar.pinpoint.places.Saved
+import io.github.amandhakar.pinpoint.places.SavedKind
+import io.github.amandhakar.pinpoint.places.SavedPlace
+import io.github.amandhakar.pinpoint.places.SavedPlaces
+import io.github.amandhakar.pinpoint.nav.TravelMode
+import io.github.amandhakar.pinpoint.ui.asPin
 import io.github.amandhakar.pinpoint.ui.LiveActions
 import io.github.amandhakar.pinpoint.ui.LiveDialog
 import io.github.amandhakar.pinpoint.ui.LiveUi
@@ -62,6 +68,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     private lateinit var finder: LocationFinder
     private lateinit var search: PlaceSearch
     private lateinit var recent: RecentPlaces
+    private lateinit var saved: SavedPlaces
     private val state = PinpointState()
     private val prefs by lazy { getSharedPreferences("pinpoint", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
@@ -110,6 +117,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         search = PlaceSearch(this)
         recent = RecentPlaces(this)
         state.recentPlaces = recent.load()
+        saved = SavedPlaces(this)
+        state.savedPlaces = saved.load()
+        state.travelMode = TravelMode.of(prefs.getString(KEY_TRAVEL_MODE, null))
+        guide.travelMode = state.travelMode
         state.liveAvailable = LiveCloud.available
         state.savedName = LiveStore.savedName(this)
 
@@ -262,6 +273,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         handler.removeCallbacks(runSearch)
         state.searching = false
         state.searchBusy = false
+        state.choosingFor = null
     }
 
     private val runSearch = Runnable {
@@ -299,11 +311,69 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
                 return@resolve
             }
             val point = found.point
+            state.choosingFor?.let { kind ->
+                state.savedPlaces = saved.store(Saved.save(state.savedPlaces, kind, found.name, found))
+                state.say(if (kind == SavedKind.HOME) R.string.saved_home_done else R.string.saved_work_done)
+            }
             closeSearch()
             val position = LatLng(point.lat, point.lng)
             dropPin(position, found.name, found.address)
             map.moveTo(position, MY_LOCATION_ZOOM)
         }
+    }
+
+    // --- Saved places and travel mode ------------------------------------------------------
+
+    override fun savePin(kind: SavedKind, label: String) {
+        val pin = state.pin ?: return
+        val place = Place(state.pinName ?: getString(R.string.dropped_pin), state.pinAddress, Point(pin.latitude, pin.longitude))
+        val before = Saved.at(state.savedPlaces, place.point!!)
+        // Saving a saved place under another kind moves it rather than keeping both.
+        val others = if (before != null && before.kind != kind) Saved.remove(state.savedPlaces, before.id) else state.savedPlaces
+        state.savedPlaces = saved.store(Saved.save(others, kind, label, place))
+        state.say(
+            when (kind) {
+                SavedKind.HOME -> R.string.saved_home_done
+                SavedKind.WORK -> R.string.saved_work_done
+                SavedKind.OTHER -> R.string.saved_done
+            },
+        )
+    }
+
+    override fun removeSaved(saved: SavedPlace) {
+        state.savedPlaces = this.saved.store(Saved.remove(state.savedPlaces, saved.id))
+        state.say(R.string.saved_removed)
+    }
+
+    override fun renameSaved(saved: SavedPlace, label: String) {
+        state.savedPlaces = this.saved.store(Saved.rename(state.savedPlaces, saved.id, label))
+    }
+
+    override fun chooseSavedPlace(kind: SavedKind) {
+        if (!state.searching) openSearch()
+        state.choosingFor = kind
+        state.searchQuery = ""
+        state.searchResults = emptyList()
+    }
+
+    override fun goToSaved(saved: SavedPlace) {
+        val title = when (saved.kind) {
+            SavedKind.HOME -> getString(R.string.saved_home)
+            SavedKind.WORK -> getString(R.string.saved_work)
+            SavedKind.OTHER -> saved.label
+        }
+        val pin = saved.asPin(title)
+        closeSearch()
+        val position = LatLng(saved.point.lat, saved.point.lng)
+        dropPin(position, pin.name, pin.address)
+        map.moveTo(position, MY_LOCATION_ZOOM)
+        startNavigation()
+    }
+
+    override fun chooseTravelMode(mode: TravelMode) {
+        state.travelMode = mode
+        guide.travelMode = mode
+        prefs.edit().putString(KEY_TRAVEL_MODE, mode.key).apply()
     }
 
     override fun clearRecentPlaces() {
@@ -343,6 +413,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     override fun startNavigation() {
         val pin = state.pin ?: return
         if (!readyToNavigate()) return
+        // The turn-by-turn notification needs notifications allowed.
+        askForNotificationsOnce()
         val name = state.pinName ?: getString(R.string.dropped_pin)
         if (state.pinName != null) {
             state.recentPlaces = recent.add(Place(name, state.pinAddress, Point(pin.latitude, pin.longitude)))
@@ -701,6 +773,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
 
     private companion object {
         const val KEY_ASKED_LOCATION = "asked_location"
+        const val KEY_TRAVEL_MODE = "travel_mode"
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val MY_LOCATION_ZOOM = 16f
         const val SEARCH_DELAY_MS = 350L

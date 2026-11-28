@@ -96,12 +96,19 @@ class LiveShareService : Service() {
         val until = DateFormat.getTimeFormat(this).format(Date(live.expiresAt))
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_live)
-            .setContentTitle(getString(R.string.live_notification_title))
+            .setContentTitle(
+                getString(if (live.mode == LiveMode.MEET) R.string.live_notification_meet_title else R.string.live_notification_title),
+            )
             .setContentText(getString(R.string.live_notification_body, until))
             .setContentIntent(open)
             .addAction(0, getString(R.string.live_stop), stop)
+            .setCategory(NotificationCompat.CATEGORY_LOCATION_SHARING)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            // A Live Update on Android 16: a "Sharing" chip in the status bar while it's on.
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(getString(R.string.live_notification_short))
             .build()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         return try {

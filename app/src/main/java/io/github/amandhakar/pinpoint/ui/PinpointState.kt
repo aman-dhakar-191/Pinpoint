@@ -8,6 +8,9 @@ import com.google.android.gms.maps.model.LatLng
 import io.github.amandhakar.pinpoint.live.LiveMode
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.places.Place
+import io.github.amandhakar.pinpoint.places.SavedKind
+import io.github.amandhakar.pinpoint.places.SavedPlace
+import io.github.amandhakar.pinpoint.nav.TravelMode
 
 enum class NavPhase {
     /** Browsing the map. */
@@ -67,6 +70,10 @@ class PinpointState {
     var searchBusy by mutableStateOf(false)
     var searchProblem by mutableStateOf<Int?>(null)
     var recentPlaces by mutableStateOf<List<Place>>(emptyList())
+    var savedPlaces by mutableStateOf<List<SavedPlace>>(emptyList())
+    /** Set while searching for a place to save as Home or Work. */
+    var choosingFor by mutableStateOf<SavedKind?>(null)
+    var travelMode by mutableStateOf(TravelMode.CAR)
 
     // Live locations
     var liveAvailable by mutableStateOf(false)

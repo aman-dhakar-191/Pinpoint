@@ -1,0 +1,160 @@
+package io.github.amandhakar.pinpoint.nav
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import androidx.core.app.NotificationCompat
+import com.google.android.libraries.mapsplatform.turnbyturn.TurnByTurnManager
+import com.google.android.libraries.mapsplatform.turnbyturn.model.NavInfo
+import com.google.android.libraries.mapsplatform.turnbyturn.model.NavState
+import com.google.android.libraries.navigation.NotificationContentProvider
+import com.google.android.libraries.navigation.NotificationContentProviderBase
+import io.github.amandhakar.pinpoint.MainActivity
+import io.github.amandhakar.pinpoint.R
+import kotlin.math.roundToInt
+
+/**
+ * The notification shown while navigating, in place of the Navigation SDK's own.
+ *
+ * It shows the next turn and the time left, and asks to be a Live Update (Android 16's promoted
+ * ongoing notifications), which shows it as a chip in the status bar. Phones that don't support
+ * Live Updates show it as an ordinary ongoing notification.
+ */
+class NavNotification(private val app: Application) :
+    NotificationContentProviderBase(app),
+    NotificationContentProvider {
+
+    /** Where we're heading, such as a place's name or a friend's. */
+    @Volatile var destination: String? = null
+        set(value) {
+            field = value
+            updateNotification()
+        }
+
+    @Volatile private var info: NavInfo? = null
+
+    init {
+        app.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(CHANNEL, app.getString(R.string.nav_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        NavInfoService.onInfo = { navInfo ->
+            info = navInfo
+            updateNotification()
+        }
+    }
+
+    override fun getNotification(): Notification {
+        val navInfo = info
+        val step = navInfo?.currentStep
+        val toStep = navInfo?.distanceToCurrentStepMeters
+        val left = timeLeft(navInfo?.timeToFinalDestinationSeconds, navInfo?.distanceToFinalDestinationMeters)
+        val (title, text, chip) = when {
+            navInfo?.navState == NavState.REROUTING ->
+                Triple(app.getString(R.string.nav_rerouting), left, app.getString(R.string.nav_rerouting_short))
+            step != null && toStep != null -> {
+                val instruction = step.fullInstructionText?.takeIf { it.isNotBlank() } ?: app.getString(R.string.nav_continue)
+                val distance = shortDistance(toStep)
+                Triple(app.getString(R.string.nav_in_distance, distance, instruction), left, distance)
+            }
+            else -> Triple(
+                destination?.let { app.getString(R.string.nav_heading_to, it) } ?: app.getString(R.string.nav_navigating),
+                null,
+                null,
+            )
+        }
+        val open = PendingIntent.getActivity(
+            app, 0,
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.ic_navigation)
+            .setContentTitle(title)
+            .setContentText(text ?: destination?.let { app.getString(R.string.nav_heading_to, it) })
+            .setSubText(if (text != null) destination else null)
+            .setContentIntent(open)
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(chip)
+            .build()
+    }
+
+    private fun shortDistance(meters: Int): String {
+        val m = meters.coerceAtLeast(0)
+        return when {
+            m < 1000 -> app.getString(R.string.distance_m, ((m / 10.0).roundToInt() * 10).coerceAtLeast(10))
+            else -> app.getString(R.string.distance_km, String.format("%.1f", m / 1000.0))
+        }
+    }
+
+    private fun timeLeft(seconds: Int?, meters: Int?): String? {
+        if (seconds == null || meters == null) return null
+        val minutes = (seconds / 60.0).roundToInt().coerceAtLeast(1)
+        val time = if (minutes < 60) {
+            app.getString(R.string.nav_minutes, minutes)
+        } else {
+            app.getString(R.string.nav_hours_minutes, minutes / 60, minutes % 60)
+        }
+        return app.getString(R.string.nav_left, time, shortDistance(meters))
+    }
+
+    companion object {
+        const val NOTIFICATION_ID = 2001
+        private const val CHANNEL = "navigation"
+    }
+}
+
+/** Receives turn-by-turn updates from the Navigation SDK for [NavNotification]. */
+class NavInfoService : Service() {
+    private lateinit var messenger: Messenger
+    private var thread: HandlerThread? = null
+
+    private class Incoming(looper: Looper) : Handler(looper) {
+        private val turnByTurn = TurnByTurnManager.createInstance()
+
+        override fun handleMessage(msg: Message) {
+            if (msg.what == TurnByTurnManager.MSG_NAV_INFO) {
+                onInfo?.invoke(turnByTurn.readNavInfoFromBundle(msg.data))
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val started = HandlerThread("NavInfoService", Process.THREAD_PRIORITY_DEFAULT).also { it.start() }
+        thread = started
+        messenger = Messenger(Incoming(started.looper))
+    }
+
+    override fun onBind(intent: Intent): IBinder = messenger.binder
+
+    override fun onUnbind(intent: Intent): Boolean {
+        onInfo?.invoke(null)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        thread?.quitSafely()
+        super.onDestroy()
+    }
+
+    companion object {
+        /** Set by [NavNotification]. Called on a background thread. */
+        @Volatile var onInfo: ((NavInfo?) -> Unit)? = null
+    }
+}
