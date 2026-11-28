@@ -102,6 +102,8 @@
     <string name="live_needs_location">Sharing needs location permission.</string>
     <string name="live_needs_location_on">Turn on location to share it.</string>
     <string name="live_error_create">Couldn\'t start sharing. Check your connection and try again.</string>
+    <string name="live_error_sign_in">Couldn\'t sign in to share. In Firebase, check that Anonymous sign-in is turned on.</string>
+    <string name="live_error_denied">The sharing server refused this. In Firebase, publish the Pinpoint database rules, then try again.</string>
     <string name="live_bad_code">That code doesn\'t look right. It has 10 letters and numbers.</string>
     <string name="live_not_found">No live location with that code. It may have ended.</string>
     <string name="live_own_code">That\'s your own code.</string>
