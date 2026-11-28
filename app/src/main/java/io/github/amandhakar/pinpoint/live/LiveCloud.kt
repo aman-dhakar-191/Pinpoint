@@ -10,11 +10,13 @@ import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
 import io.github.amandhakar.pinpoint.BuildConfig
 
+/**
+ * The kind of session in the database. Pinpoint now starts every session as [FOLLOW] and both
+ * people share; each picks whether to follow the other or meet halfway. [MEET] is still read,
+ * for sessions started by older versions.
+ */
 enum class LiveMode(val key: String) {
-    /** One person shares; the other navigates to them. */
     FOLLOW("follow"),
-
-    /** Both share; each navigates to the point halfway between them. */
     MEET("meet"),
     ;
 
@@ -25,12 +27,36 @@ enum class LiveMode(val key: String) {
 
 data class Member(val uid: String, val name: String, val point: Point, val updatedAt: Long)
 
+/** What someone in a session is navigating to: their friend, the point halfway, or a place. */
+enum class LiveGoal(val key: String) {
+    FOLLOW("follow"),
+    MEET("meet"),
+    PLACE("place"),
+    ;
+
+    companion object {
+        fun of(key: String?): LiveGoal? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Where someone is heading, shown to their friend. [route] is an encoded polyline ([RouteLine]).
+ * An empty plan (no goal) means they aren't navigating.
+ */
+data class Plan(
+    val goal: LiveGoal? = null,
+    val placeName: String? = null,
+    val place: Point? = null,
+    val route: String? = null,
+)
+
 data class LiveSession(
     val code: String,
     val owner: String,
     val mode: LiveMode,
     val expiresAt: Long,
     val members: List<Member>,
+    val plans: Map<String, Plan> = emptyMap(),
 )
 
 /**
@@ -39,12 +65,14 @@ data class LiveSession(
  * Layout (rules in firebase/database.rules.json):
  * sessions/{code}/meta = {owner, mode, expiresAt}
  * sessions/{code}/members/{uid} = {name, lat, lng, updatedAt}
+ * sessions/{code}/plans/{uid} = {goal?, placeName?, placeLat?, placeLng?, route?, updatedAt}
  *
  * The code is the only way into a session: nobody can list sessions, and a member can only write
- * their own entry, only until the session expires.
+ * their own entries, only until the session expires.
  */
 object LiveCloud {
     private const val TAG = "PinpointLive"
+    private const val MAX_PLACE_NAME = 80
 
     /** False in builds made without google-services.json. Nothing here may be called then. */
     val available: Boolean get() = BuildConfig.HAS_FIREBASE
@@ -116,10 +144,35 @@ object LiveCloud {
         }
     }
 
-    /** Removes this person's location. The owner removes the whole session. */
+    /**
+     * Says where this person is heading. [onDone] gets false when the database refused it, which
+     * happens when its rules are older than this version of Pinpoint.
+     */
+    fun writePlan(code: String, uid: String, plan: Plan, onDone: (Boolean) -> Unit = {}) {
+        val value = buildMap<String, Any> {
+            plan.goal?.let { put("goal", it.key) }
+            plan.placeName?.let { put("placeName", it.take(MAX_PLACE_NAME)) }
+            plan.place?.let {
+                put("placeLat", it.lat)
+                put("placeLng", it.lng)
+            }
+            plan.route?.takeIf { it.length <= RouteLine.MAX_LENGTH }?.let { put("route", it) }
+            put("updatedAt", ServerValue.TIMESTAMP)
+        }
+        session(code).child("plans").child(uid).setValue(value, DatabaseReference.CompletionListener { error, _ ->
+            if (error != null) Log.w(TAG, "Couldn't write plan: ${error.code} ${error.message}")
+            onDone(error == null)
+        })
+    }
+
+    /** Removes this person's location and plan. The owner removes the whole session. */
     fun leave(code: String, uid: String, isOwner: Boolean) {
-        val ref = if (isOwner) session(code) else session(code).child("members").child(uid)
-        ref.removeValue().addOnFailureListener { Log.w(TAG, "Couldn't leave session", it) }
+        val done = if (isOwner) {
+            session(code).removeValue()
+        } else {
+            session(code).updateChildren(mapOf<String, Any?>("members/$uid" to null, "plans/$uid" to null))
+        }
+        done.addOnFailureListener { Log.w(TAG, "Couldn't leave session", it) }
     }
 
     /** Reads a session once. [onResult] gets null when it doesn't exist, has ended or can't be read. */
@@ -168,6 +221,17 @@ object LiveCloud {
                 updatedAt = m.child("updatedAt").getValue(Long::class.java) ?: 0L,
             )
         }
-        return LiveSession(code, owner, mode, expiresAt, members)
+        val plans = snapshot.child("plans").children.mapNotNull { p ->
+            val uid = p.key ?: return@mapNotNull null
+            val lat = p.child("placeLat").getValue(Double::class.java)
+            val lng = p.child("placeLng").getValue(Double::class.java)
+            uid to Plan(
+                goal = LiveGoal.of(p.child("goal").getValue(String::class.java)),
+                placeName = p.child("placeName").getValue(String::class.java),
+                place = if (lat != null && lng != null) Point(lat, lng) else null,
+                route = p.child("route").getValue(String::class.java),
+            )
+        }.toMap()
+        return LiveSession(code, owner, mode, expiresAt, members, plans)
     }
 }

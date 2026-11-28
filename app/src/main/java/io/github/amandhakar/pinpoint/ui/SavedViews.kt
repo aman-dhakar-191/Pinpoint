@@ -3,6 +3,7 @@ package io.github.amandhakar.pinpoint.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -26,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.places.Place
@@ -46,11 +48,16 @@ fun SavedPlace.asPin(title: String): Place =
     Place(name = title, address = place.address ?: place.name.takeIf { it != title }, point = point)
 
 @Composable
-fun SavedIcon(kind: SavedKind, tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun SavedIcon(
+    kind: SavedKind,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    size: Dp = 24.dp,
+) {
+    val modifier = Modifier.size(size)
     when (kind) {
-        SavedKind.HOME -> Icon(Icons.Filled.Home, contentDescription = null, tint = tint)
-        SavedKind.WORK -> Icon(painterResource(R.drawable.ic_work), contentDescription = null, tint = tint)
-        SavedKind.OTHER -> Icon(Icons.Filled.Star, contentDescription = null, tint = tint)
+        SavedKind.HOME -> Icon(Icons.Filled.Home, contentDescription = null, tint = tint, modifier = modifier)
+        SavedKind.WORK -> Icon(painterResource(R.drawable.ic_work), contentDescription = null, tint = tint, modifier = modifier)
+        SavedKind.OTHER -> Icon(Icons.Filled.Star, contentDescription = null, tint = tint, modifier = modifier)
     }
 }
 
@@ -65,6 +72,7 @@ fun TravelModeChips(selected: TravelMode, enabled: Boolean, onSelect: (TravelMod
                 enabled = enabled,
                 onClick = { onSelect(mode) },
                 label = { Text(stringResource(mode.label)) },
+                leadingIcon = { Icon(painterResource(mode.icon), contentDescription = null, Modifier.size(18.dp)) },
             )
         }
     }

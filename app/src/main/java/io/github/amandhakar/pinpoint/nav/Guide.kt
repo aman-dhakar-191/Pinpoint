@@ -33,12 +33,16 @@ class Guide(
 
         /** Reached the destination. Call [stop] to finish, or [retarget] to keep going. */
         fun onArrived()
+
+        /** The route changed: rerouted, or a new destination. */
+        fun onRouteChanged()
     }
 
     private var navigator: Navigator? = null
     private var gettingNavigator = false
     private val waitingForNavigator = mutableListOf<(Navigator) -> Unit>()
     private val arrivalListener = Navigator.ArrivalListener { if (isGuiding) listener.onArrived() }
+    private val routeListener = Navigator.RouteChangedListener { if (isGuiding) listener.onRouteChanged() }
 
     var isGuiding: Boolean = false
         private set
@@ -87,6 +91,10 @@ class Guide(
             }
         }
     }
+
+    /** The points of the route being followed now, or null when there's none. */
+    fun routePoints(): List<LatLng>? =
+        if (isGuiding) runCatching { navigator?.currentRouteSegment?.latLngs }.getOrNull() else null
 
     private fun waypoint(destination: LatLng, title: String): Waypoint? = try {
         Waypoint.builder()
@@ -137,6 +145,7 @@ class Guide(
     fun release() {
         navigator?.let {
             it.removeArrivalListener(arrivalListener)
+            it.removeRouteChangedListener(routeListener)
             if (isGuiding) it.stopGuidance()
             it.cleanup()
         }
@@ -173,6 +182,7 @@ class Guide(
                     // Swiping Pinpoint away from recent apps ends guidance and its notification.
                     ready.setTaskRemovedBehavior(Navigator.TaskRemovedBehavior.QUIT_SERVICE)
                     ready.addArrivalListener(arrivalListener)
+                    ready.addRouteChangedListener(routeListener)
                     val blocks = waitingForNavigator.toList()
                     waitingForNavigator.clear()
                     blocks.forEach { it(ready) }

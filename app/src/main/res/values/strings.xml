@@ -21,7 +21,6 @@
 
     <string name="long_press_hint">Long-press the map to drop a pin</string>
     <string name="dropped_pin">Dropped pin</string>
-    <string name="clear_pin">Clear</string>
     <string name="start_navigation">Start</string>
     <string name="finding_route">Finding a route</string>
     <string name="end_navigation">End</string>
@@ -52,51 +51,51 @@
     <string name="search_failed">Search didn\'t work. Check your connection and try again.</string>
     <string name="search_clear_recent">Clear recent places</string>
     <string name="back">Back</string>
+    <string name="search_clear">Clear search</string>
+    <string name="close_pin">Remove pin</string>
 
-    <!-- Live locations: friend mode and meet in the middle -->
-    <string name="people">Share location or meet a friend</string>
-    <string name="live_menu_title">With a friend</string>
-    <string name="live_menu_share">Share my live location</string>
-    <string name="live_menu_share_body">A friend sees where you are and can navigate to you.</string>
-    <string name="live_menu_meet">Meet in the middle</string>
-    <string name="live_menu_meet_body">You both share, and each of you is guided to the point halfway.</string>
-    <string name="live_menu_join">Join with a code</string>
-    <string name="live_menu_join_body">Follow a friend, or meet them, with the code they sent you.</string>
+    <!-- Live locations: sharing with a friend -->
+    <string name="friends">Friends</string>
+    <string name="start_title">Share live location</string>
+    <string name="start_body">You and your friend see each other on the map until the time runs out or one of you stops.</string>
+    <string name="start_for">Share for</string>
+    <string name="start_button">Start and send code</string>
+    <string name="start_have_code">Got a code from a friend?</string>
+    <string name="start_enter_code">Enter code</string>
+    <string name="your_name">Your name</string>
+    <string name="your_name_hint">Shown to your friend</string>
+    <string name="join_title">Join a friend</string>
+    <string name="join_body">You\'ll both see each other on the map until your friend\'s time runs out or one of you stops.</string>
+    <string name="join_code">Code from your friend</string>
+    <string name="join">Join and share</string>
 
-    <string name="share_title">Share your live location</string>
-    <string name="share_body">Anyone you give the code to sees where you are until you stop or the time runs out. A notification shows while it\'s on.</string>
-    <string name="meet_title">Meet in the middle</string>
-    <string name="meet_body">You and the friend you send the code to share live locations until either of you stops or the time runs out, and each of you is guided to the point halfway.</string>
-    <string name="your_name">Your name, shown to your friend</string>
+    <string name="live_waiting_title">Waiting for your friend</string>
+    <string name="live_waiting_body">Send them the code %1$s. Sharing until %2$s.</string>
+    <string name="live_with">Sharing with %1$s</string>
+    <string name="live_friend_following">%1$s is following you</string>
+    <string name="live_friend_meeting">%1$s is heading to the point halfway</string>
+    <string name="live_friend_heading">%1$s is heading to %2$s</string>
+    <string name="live_friend_heading_somewhere">%1$s is navigating somewhere</string>
+    <string name="live_until_updated">Until %1$s · updated %2$s</string>
+    <string name="live_follow">Follow</string>
+    <string name="live_meet_halfway">Meet halfway</string>
+    <string name="live_go_there">Go there too</string>
+    <string name="live_stop">Stop sharing</string>
+    <string name="live_leave">Leave</string>
+    <string name="live_stop_following">Stop following</string>
+    <string name="live_share_text">Let\'s see each other on Pinpoint until %1$s. Open pinpoint://join/%2$s or enter the code %3$s in Pinpoint.</string>
+    <string name="live_error_rules">Pinpoint needs the updated database rules. In Firebase, publish the rules from the Pinpoint repo, then try again.</string>
+
     <string name="for_15_min">15 min</string>
     <string name="for_1_hour">1 hour</string>
     <string name="for_4_hours">4 hours</string>
-    <string name="share_start">Share</string>
 
-    <string name="join_title">Join with a code</string>
-    <string name="join_code">Code</string>
-    <string name="join">Join</string>
 
-    <string name="consent_title">Meet %1$s in the middle?</string>
-    <string name="consent_body">This shares your live location with %1$s until %2$s or until you stop, and guides you both to the point halfway.</string>
-    <string name="consent_accept">Share and meet</string>
 
     <string name="your_friend">Your friend</string>
     <string name="meeting_point">Meeting point</string>
-    <string name="live_sharing_title">Sharing your live location</string>
-    <string name="live_sharing_body">Until %1$s. Code %2$s</string>
     <string name="live_until">Until %1$s</string>
-    <string name="live_last_update">Last update %1$s</string>
-    <string name="live_following_title">Following %1$s</string>
-    <string name="live_waiting_location">Waiting for your friend\'s location</string>
-    <string name="live_meet_waiting_title">Waiting for your friend to join</string>
-    <string name="live_meet_title">Meeting %1$s in the middle</string>
     <string name="live_share_code">Send code</string>
-    <string name="live_navigate">Navigate</string>
-    <string name="live_stop">Stop</string>
-    <string name="live_leave">Leave</string>
-    <string name="live_share_text_follow">I\'m sharing my live location on Pinpoint until %1$s. Open pinpoint://join/%2$s or enter the code %3$s in Pinpoint.</string>
-    <string name="live_share_text_meet">Let\'s meet in the middle with Pinpoint (until %1$s). Open pinpoint://join/%2$s or enter the code %3$s in Pinpoint.</string>
     <string name="live_share_chooser">Send the code</string>
 
     <string name="live_needs_location">Sharing needs location permission.</string>
@@ -165,6 +164,5 @@
     <string name="nav_minutes">%1$d min</string>
     <string name="nav_hours_minutes">%1$d h %2$d min</string>
     <string name="nav_left">%1$s · %2$s left</string>
-    <string name="live_notification_meet_title">Meeting in the middle</string>
     <string name="live_notification_short">Sharing</string>
 </resources>

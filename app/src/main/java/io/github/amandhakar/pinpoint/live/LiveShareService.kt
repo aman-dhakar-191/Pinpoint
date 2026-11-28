@@ -97,7 +97,7 @@ class LiveShareService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_live)
             .setContentTitle(
-                getString(if (live.mode == LiveMode.MEET) R.string.live_notification_meet_title else R.string.live_notification_title),
+                getString(R.string.live_notification_title),
             )
             .setContentText(getString(R.string.live_notification_body, until))
             .setContentIntent(open)

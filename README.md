@@ -17,9 +17,12 @@ also draws the map.
   sharing show as Live Updates, a chip in the status bar. Older Android shows them as ordinary
   ongoing notifications. Whether a phone maker's own island (such as Xiaomi's) picks them up is
   up to the phone.
-- **With a friend** (the person button): share your live location for 15 minutes, 1 hour or
-  4 hours so a friend can follow you, or **meet in the middle**, where you both share and each of
-  you is guided to the point halfway, which moves as you both move.
+- **Friends**: start sharing for 15 minutes, 1 hour or 4 hours and send the code, or enter a
+  code a friend sent. Both of you see each other on the map. Either of you can **Follow** the
+  other, **Meet halfway** (a point that moves as you both move), or navigate to a place; the
+  other then sees where you're heading and your route, and can **Go there too**. Stopping
+  navigation stops following, so you can swap who leads at any time.
+- **Saved places** also show as chips under the search bar: a tap shows the place, Start goes.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
 - Android 8.0 (API 26) or newer
@@ -64,18 +67,20 @@ and tapping a named place on the map costs nothing.
      (*Settings → Secrets and variables → Actions*). The Release workflow stops if it's missing.
    - **Local builds:** add `MAPS_API_KEY=your-key` to `local.properties` (git ignores that file).
 
-## Firebase (friend mode and meet in the middle)
+## Firebase (Friends)
 
 Live locations go through Firebase: anonymous sign-in and a Realtime Database. Nothing is shared
-until someone taps **Share** (or **Share and meet** after joining a meet), a notification with a
-Stop button shows while it's on, and it stops by itself when the time runs out.
+until someone taps **Start and send code** or **Join and share**, a notification with a Stop
+button shows while it's on, and it stops by itself when the time runs out.
 
 1. Create a Firebase project and add an Android app with package `io.github.amandhakar.pinpoint`.
 2. *Authentication → Sign-in method*: enable **Anonymous**.
 3. *Realtime Database → Create database* (Singapore), in locked mode, then paste
    [`firebase/database.rules.json`](firebase/database.rules.json) into its **Rules** tab and
    publish. The rules let only someone with a session's code read it, only until it ends, and
-   let each person write only their own location.
+   let each person write only their own location and plan (where they're heading, and the
+   route). Publish them again whenever this file changes: Pinpoint 0.5 needs the version that
+   lets both people share and adds `plans`, and says so if the database still has older rules.
 4. Download `google-services.json` and add its whole contents as the repo secret
    `GOOGLE_SERVICES_JSON`. Never commit the file (git ignores it). Builds without it leave the
    person button out; the Release workflow stops if it's missing.
@@ -88,8 +93,8 @@ but can't be read any more; delete old ones in the console if you like.
 
 Following a friend or a meeting point sets a new destination when the target moves, and each
 one is a billable Navigation SDK destination. Pinpoint only moves the route when the target has
-moved at least 100 m and at least 2 minutes have passed, and at most 30 times in one trip. In
-meet in the middle both phones navigate, so both count. Firebase stays within its free Spark
+moved at least 100 m and at least 2 minutes have passed, and at most 30 times in one trip. When
+both people follow each other or meet halfway, both phones navigate, so both count. Firebase stays within its free Spark
 plan for this kind of use.
 
 ## Releases
