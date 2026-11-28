@@ -171,6 +171,7 @@ class LiveShareService : Service() {
         return preferred.firstOrNull { it in enabled }
     }
 
+    @SuppressLint("MissingPermission") // Removing updates needs no permission.
     private fun stopUpdates() {
         val manager = getSystemService(LocationManager::class.java)
         listener?.let { l -> manager?.let { LocationManagerCompat.removeUpdates(it, l) } }
