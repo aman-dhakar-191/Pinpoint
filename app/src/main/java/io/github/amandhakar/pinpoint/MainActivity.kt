@@ -468,10 +468,14 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         state.liveProblem = null
         val code = ShareCode.generate()
         val expiresAt = System.currentTimeMillis() + minutes * 60_000L
-        LiveCloud.create(code, mode, expiresAt) { uid ->
+        LiveCloud.create(code, mode, expiresAt) { uid, problem ->
             state.liveBusy = false
             if (uid == null) {
-                state.liveProblem = R.string.live_error_create
+                state.liveProblem = when (problem) {
+                    LiveCloud.CreateProblem.SIGN_IN -> R.string.live_error_sign_in
+                    LiveCloud.CreateProblem.DENIED -> R.string.live_error_denied
+                    else -> R.string.live_error_create
+                }
                 return@create
             }
             state.liveDialog = null

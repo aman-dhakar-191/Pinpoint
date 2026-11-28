@@ -70,18 +70,36 @@ object LiveCloud {
 
     fun currentUid(): String? = if (available) FirebaseAuth.getInstance().currentUser?.uid else null
 
-    /** Creates a session owned by the signed-in user. */
-    fun create(code: String, mode: LiveMode, expiresAt: Long, onDone: (uid: String?) -> Unit) {
+    /** Why a session couldn't be created. */
+    enum class CreateProblem {
+        /** Anonymous sign-in failed: often Anonymous isn't turned on under Authentication. */
+        SIGN_IN,
+
+        /** The database refused the write: usually its rules aren't published yet. */
+        DENIED,
+
+        /** Anything else, such as no connection. */
+        OTHER,
+    }
+
+    /** Creates a session owned by the signed-in user. [onDone] gets the user id, or why it failed. */
+    fun create(code: String, mode: LiveMode, expiresAt: Long, onDone: (uid: String?, problem: CreateProblem?) -> Unit) {
         signIn { uid ->
             if (uid == null) {
-                onDone(null)
+                onDone(null, CreateProblem.SIGN_IN)
                 return@signIn
             }
             val meta = mapOf("owner" to uid, "mode" to mode.key, "expiresAt" to expiresAt)
-            session(code).child("meta").setValue(meta).addOnCompleteListener { task ->
-                if (!task.isSuccessful) Log.w(TAG, "Couldn't create session", task.exception)
-                onDone(if (task.isSuccessful) uid else null)
-            }
+            session(code).child("meta").setValue(meta, DatabaseReference.CompletionListener { error, _ ->
+                when {
+                    error == null -> onDone(uid, null)
+                    else -> {
+                        Log.w(TAG, "Couldn't create session: ${error.code} ${error.message}")
+                        val problem = if (error.code == DatabaseError.PERMISSION_DENIED) CreateProblem.DENIED else CreateProblem.OTHER
+                        onDone(null, problem)
+                    }
+                }
+            })
         }
     }
 
