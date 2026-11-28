@@ -3,4 +3,40 @@
     <string name="app_name">Pinpoint</string>
     <string name="missing_key_title">No Maps API key in this build</string>
     <string name="missing_key_body">The map stays blank until the app is built with a Google Maps API key. See the README: add MAPS_API_KEY to local.properties, or as a repository secret for releases.</string>
+
+    <string name="my_location">Show my location</string>
+    <string name="not_now">Not now</string>
+    <string name="open_settings">Open settings</string>
+    <string name="location_needed_title">Show where you are</string>
+    <string name="location_needed_body">Pinpoint uses your location for the blue dot on the map and for directions.</string>
+    <string name="location_blocked_body">Location is blocked for Pinpoint. Turn it on in the app\'s settings under Permissions, then come back.</string>
+    <string name="allow_location">Allow location</string>
+    <string name="location_off_title">Location is off on this phone</string>
+    <string name="location_off_body">Turn on location to see where you are and to navigate.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="location_approximate_title">Only approximate location</string>
+    <string name="location_approximate_body">The blue dot works, but navigation needs precise location.</string>
+    <string name="use_precise">Use precise</string>
+    <string name="no_location_yet">Still finding your location. Try again in a moment.</string>
+
+    <string name="long_press_hint">Long-press the map to drop a pin</string>
+    <string name="dropped_pin">Dropped pin</string>
+    <string name="clear_pin">Clear</string>
+    <string name="start_navigation">Start</string>
+    <string name="finding_route">Finding a route</string>
+    <string name="end_navigation">End</string>
+    <string name="arrived">You\'ve arrived.</string>
+    <string name="navigation_ended">Navigation ended.</string>
+    <string name="nav_needs_precise">Navigation needs your precise location.</string>
+
+    <string name="nav_error_not_authorized">This build\'s Maps API key isn\'t allowed to use the Navigation SDK. Add Navigation SDK to the key\'s API restrictions in Google Cloud.</string>
+    <string name="nav_error_terms">Navigation needs Google\'s terms accepted. Tap Start to see them again.</string>
+    <string name="nav_error_network">No connection to Google. Check your internet and try again.</string>
+    <string name="nav_error_location_permission">Navigation needs location permission.</string>
+    <string name="nav_error_location_off">Turn on location to navigate.</string>
+    <string name="nav_error_location_unknown">Your location isn\'t known yet. Wait a moment and tap Start again.</string>
+    <string name="nav_error_no_route">No route to that pin. Try a spot on or near a road.</string>
+    <string name="nav_error_cancelled">Route cancelled.</string>
+    <string name="nav_error_route">Couldn\'t plan a route to that pin.</string>
+    <string name="nav_error_unknown">Navigation couldn\'t start. Try again.</string>
 </resources>

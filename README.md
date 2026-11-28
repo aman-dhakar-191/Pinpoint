@@ -1,11 +1,17 @@
 # Pinpoint
 
-A map app for Android, built on the Google Maps API. This is the starting point: one screen
-with a Google map. Features come next.
+A map app for Android, built on Google's
+[Navigation SDK](https://developers.google.com/maps/documentation/navigation/android-sdk), which
+also draws the map.
 
+- Shows where you are (blue dot, re-center button), asking for location permission.
+- Long-press the map to drop a pin, then **Start** for turn-by-turn navigation from where you are.
 - Package: `io.github.amandhakar.pinpoint`
-- Kotlin, Jetpack Compose, [Maps Compose](https://github.com/googlemaps/android-maps-compose)
+- Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
 - Android 8.0 (API 26) or newer
+
+The Navigation SDK replaces the Maps SDK, so the app must not also depend on
+`play-services-maps` (the build excludes it everywhere).
 
 ## Google Maps API key
 
@@ -15,11 +21,21 @@ The map needs a key from Google Cloud. The key is never committed: builds read i
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (or pick
    one) and **turn on billing** for it. The Maps SDK doesn't serve maps without billing, even
    within the free monthly allowance.
-2. Enable **Maps SDK for Android** (*APIs & Services → Library*).
+2. Enable **Maps SDK for Android** and **Navigation SDK** (*APIs & Services → Library*).
 3. Create an API key (*APIs & Services → Credentials → Create credentials → API key*).
    Restrict it to *Android apps*, package `io.github.amandhakar.pinpoint` with the SHA-1 of
    the release signing key (and of your debug key if you build locally), and to the
-   *Maps SDK for Android* API.
+   *Maps SDK for Android* and *Navigation SDK* APIs. Without the Navigation SDK on the key, the
+   map shows but **Start** says the key isn't allowed to navigate.
+
+### Navigation cost
+
+Google bills the Navigation SDK per destination: every time the app sets a destination (each
+**Start**) is one billable request, including "no route found". Starting guidance and rerouting
+on the way are free. As of November 2026 the first 1,000 destinations a month are free, then
+US$25 per 1,000 (see Google's
+[Navigation SDK billing page](https://developers.google.com/maps/documentation/navigation/android-sdk/pricing)).
+The first **Start** shows Google's Navigation terms, which have to be accepted on the phone.
 4. Use it:
    - **Releases:** add it to this repo as the secret `MAPS_API_KEY`
      (*Settings → Secrets and variables → Actions*). The Release workflow stops if it's missing.
