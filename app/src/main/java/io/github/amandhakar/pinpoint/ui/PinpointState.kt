@@ -30,17 +30,69 @@ data class LiveUi(
     val isOwner: Boolean,
     val sharing: Boolean,
     val expiresAt: Long,
-    val friendName: String? = null,
-    val friendUpdatedAt: Long? = null,
-    /** What your friend is navigating to, if anything. */
-    val friendGoal: LiveGoal? = null,
-    /** The place your friend is heading to, when [friendGoal] is a place. */
-    val friendPlaceName: String? = null,
-    val friendPlace: Point? = null,
+    /** Everyone else in the group whose location is in, by name. */
+    val friends: List<Friend> = emptyList(),
+    /** Whom you are following, by user id. */
+    val following: String? = null,
+    /** When you expect to arrive, while you navigate to a friend or the middle. */
+    val myEtaAt: Long? = null,
+    /** The leader (who started the group), by name, or null when that's you. */
+    val leaderName: String? = null,
+    /** How far anyone may drift from the leader before both are told, or null for no limit. */
+    val maxGapM: Int? = null,
+    /** Stops people put up, the leader's first, then yours, then the rest. */
+    val stops: List<StopUi> = emptyList(),
 ) {
-    /** Whether your friend has joined and their location is in. */
-    val friendHere: Boolean get() = friendUpdatedAt != null
+    val myStop: StopUi? get() = stops.firstOrNull { it.mine }
+
+    /** Whether anyone else has joined and their location is in. */
+    val friendHere: Boolean get() = friends.isNotEmpty()
 }
+
+/** Someone else in the group, as the card shows them. */
+data class Friend(
+    val uid: String,
+    val name: String,
+    val updatedAt: Long,
+    /** What they are navigating to, if anything. */
+    val goal: LiveGoal? = null,
+    /** Whether they are following you. */
+    val followsYou: Boolean = false,
+    /** Whom else in the group they are following, by name. */
+    val followingName: String? = null,
+    /** The place they are heading to, when [goal] is a place. */
+    val placeName: String? = null,
+    val place: Point? = null,
+    /** Straight-line distance from you, when your location is in. */
+    val distanceM: Double? = null,
+    /** When they expect to arrive where they're heading, from their navigation. */
+    val etaAt: Long? = null,
+    /** Whether they started the group. */
+    val isLeader: Boolean = false,
+    /** Whether they've reached the leader's stop. */
+    val atStop: Boolean = false,
+    /**
+     * Whether they're further from the leader than the group's gap. On the leader's own row, it's
+     * whether you are.
+     */
+    val pastGap: Boolean = false,
+)
+
+/** A stop someone put up for the group. */
+data class StopUi(
+    val uid: String,
+    /** Who put it up. */
+    val name: String,
+    val byLeader: Boolean,
+    val mine: Boolean,
+    val placeName: String?,
+    val reason: String?,
+    val point: Point,
+    /** For the leader's stop: how many are there, out of everyone, and who is still coming. */
+    val reached: Int = 0,
+    val total: Int = 0,
+    val coming: List<String> = emptyList(),
+)
 
 /** Which live-location dialog is open. */
 sealed interface LiveDialog {
@@ -52,6 +104,12 @@ sealed interface LiveDialog {
 
     /** Your code as a QR code, for a friend who is with you. */
     data object Qr : LiveDialog
+
+    /** Put up a stop for the group: where you are, or at the pin. */
+    data object AddStop : LiveDialog
+
+    /** The leader picks how far anyone may drift. */
+    data object Gap : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */

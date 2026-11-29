@@ -33,3 +33,27 @@ fun midpoint(a: Point, b: Point): Point {
     val lng = lng1 + atan2(by, cos(lat1) + bx)
     return Point(Math.toDegrees(lat), (Math.toDegrees(lng) + 540) % 360 - 180)
 }
+
+/**
+ * The middle of a group: the average of their positions on the globe, so it works across the
+ * date line too. With two people it is the point halfway.
+ */
+fun centroid(points: List<Point>): Point? {
+    if (points.isEmpty()) return null
+    var x = 0.0
+    var y = 0.0
+    var z = 0.0
+    for (p in points) {
+        val lat = Math.toRadians(p.lat)
+        val lng = Math.toRadians(p.lng)
+        x += cos(lat) * cos(lng)
+        y += cos(lat) * sin(lng)
+        z += sin(lat)
+    }
+    x /= points.size
+    y /= points.size
+    z /= points.size
+    val lng = atan2(y, x)
+    val lat = atan2(z, sqrt(x * x + y * y))
+    return Point(Math.toDegrees(lat), Math.toDegrees(lng))
+}

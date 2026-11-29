@@ -24,14 +24,14 @@ class PinpointMap(private val view: NavigationView) {
     private var pin: Marker? = null
     private var wantedPin: LatLng? = null
     private var wantMyLocation = false
-    private var friend: Marker? = null
-    private var wantedFriend: Pair<LatLng, String>? = null
+    private val friendMarkers = mutableMapOf<String, Marker>()
+    private val placeMarkers = mutableMapOf<String, Marker>()
+    private val routeLines = mutableMapOf<String, Polyline>()
+    private var wantedFriends: List<MapFriend> = emptyList()
+    private val stopMarkers = mutableMapOf<String, Marker>()
+    private var wantedStops: List<MapStop> = emptyList()
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
-    private var friendPlace: Marker? = null
-    private var wantedFriendPlace: Pair<LatLng, String>? = null
-    private var friendRoute: Polyline? = null
-    private var wantedFriendRoute: List<LatLng> = emptyList()
     private var padding = IntArray(4)
 
     /** Set by the screen: someone long-pressed the map here. */
@@ -56,10 +56,9 @@ class PinpointMap(private val view: NavigationView) {
             applyPadding()
             applyMyLocation()
             applyPin()
-            applyFriend()
+            applyFriends()
+            applyStops()
             applyMeetPoint()
-            applyFriendPlace()
-            applyFriendRoute()
         }
     }
 
@@ -75,25 +74,19 @@ class PinpointMap(private val view: NavigationView) {
         applyPin()
     }
 
-    /** A friend sharing their location, or null to remove them. */
-    fun setFriend(position: LatLng?, name: String?) {
-        wantedFriend = position?.let { it to name.orEmpty() }
-        applyFriend()
+    /** Everyone else in the group: where they are, where they're heading and their route. */
+    fun setFriends(friends: List<MapFriend>) {
+        wantedFriends = friends
+        applyFriends()
     }
 
-    /** Where your friend is heading, or null. */
-    fun setFriendPlace(position: LatLng?, name: String?) {
-        wantedFriendPlace = position?.let { it to name.orEmpty() }
-        applyFriendPlace()
+    /** Stops people in the group put up. */
+    fun setStops(stops: List<MapStop>) {
+        wantedStops = stops
+        applyStops()
     }
 
-    /** Your friend's route, or an empty list for none. */
-    fun setFriendRoute(points: List<LatLng>) {
-        wantedFriendRoute = points
-        applyFriendRoute()
-    }
-
-    /** The point halfway between you and your friend, or null. */
+    /** The middle of the group, or null. */
     fun setMeetPoint(position: LatLng?) {
         wantedMeetPoint = position
         applyMeetPoint()
@@ -150,60 +143,80 @@ class PinpointMap(private val view: NavigationView) {
         map?.setPadding(padding[0], padding[1], padding[2], padding[3])
     }
 
-    private fun applyFriend() {
+    private fun applyFriends() {
         val map = map ?: return
-        val wanted = wantedFriend
-        if (wanted == null) {
-            friend?.remove()
-            friend = null
-        } else if (friend == null) {
-            friend = map.addMarker(
+        val wanted = wantedFriends.associateBy { it.uid }
+        sync(friendMarkers, wanted.mapValues { (_, f) -> f.position to f.name }) { position, title ->
+            map.addMarker(
                 MarkerOptions()
-                    .position(wanted.first)
-                    .title(wanted.second)
+                    .position(position)
+                    .title(title)
                     .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)),
             )
-        } else {
-            friend?.position = wanted.first
-            friend?.title = wanted.second
         }
-    }
-
-    private fun applyFriendPlace() {
-        val map = map ?: return
-        val wanted = wantedFriendPlace
-        val marker = friendPlace
-        when {
-            wanted == null -> {
-                marker?.remove()
-                friendPlace = null
-            }
-            marker == null -> friendPlace = map.addMarker(
+        val places = wanted.mapNotNull { (uid, f) -> f.place?.let { uid to (it to f.placeName.orEmpty()) } }.toMap()
+        sync(placeMarkers, places) { position, title ->
+            map.addMarker(
                 MarkerOptions()
-                    .position(wanted.first)
-                    .title(wanted.second)
+                    .position(position)
+                    .title(title)
                     .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)),
             )
-            else -> {
-                marker.position = wanted.first
-                marker.title = wanted.second
+        }
+        val routes = wanted.filterValues { it.route.size >= 2 }.mapValues { it.value.route }
+        (routeLines.keys - routes.keys).forEach { routeLines.remove(it)?.remove() }
+        routes.forEach { (uid, points) ->
+            val line = routeLines[uid]
+            when {
+                line == null -> routeLines[uid] = map.addPolyline(
+                    PolylineOptions().addAll(points).color(FRIEND_ROUTE_COLOR).width(10f),
+                )
+                line.points != points -> line.points = points
             }
         }
     }
 
-    private fun applyFriendRoute() {
-        val map = map ?: return
-        val wanted = wantedFriendRoute
-        val line = friendRoute
-        when {
-            wanted.size < 2 -> {
-                line?.remove()
-                friendRoute = null
+    /** Adds, moves and removes [markers] to match [wanted], updated in place to avoid flicker. */
+    private fun sync(
+        markers: MutableMap<String, Marker>,
+        wanted: Map<String, Pair<LatLng, String>>,
+        add: (LatLng, String) -> Marker?,
+    ) {
+        (markers.keys - wanted.keys).forEach { markers.remove(it)?.remove() }
+        wanted.forEach { (uid, value) ->
+            val (position, title) = value
+            val marker = markers[uid]
+            if (marker == null) {
+                add(position, title)?.let { markers[uid] = it }
+            } else {
+                marker.position = position
+                marker.title = title
             }
-            line == null -> friendRoute = map.addPolyline(
-                PolylineOptions().addAll(wanted).color(FRIEND_ROUTE_COLOR).width(10f),
-            )
-            line.points != wanted -> line.points = wanted
+        }
+    }
+
+    private fun applyStops() {
+        val map = map ?: return
+        val wanted = wantedStops.associateBy { it.uid }
+        (stopMarkers.keys - wanted.keys).forEach { stopMarkers.remove(it)?.remove() }
+        wanted.forEach { (uid, stop) ->
+            val marker = stopMarkers[uid]
+            // The leader's stop stands out: it's where the group gathers.
+            val hue = if (stop.byLeader) BitmapDescriptorFactory.HUE_YELLOW else BitmapDescriptorFactory.HUE_ORANGE
+            if (marker == null) {
+                map.addMarker(
+                    MarkerOptions()
+                        .position(stop.position)
+                        .title(stop.title)
+                        .snippet(stop.snippet)
+                        .icon(BitmapDescriptorFactory.defaultMarker(hue)),
+                )?.let { stopMarkers[uid] = it }
+            } else {
+                marker.position = stop.position
+                marker.title = stop.title
+                marker.snippet = stop.snippet
+                marker.setIcon(BitmapDescriptorFactory.defaultMarker(hue))
+            }
         }
     }
 
@@ -238,7 +251,26 @@ class PinpointMap(private val view: NavigationView) {
     }
 
     private companion object {
-        /** Violet, to match your friend's destination marker and stand apart from your own blue route. */
+        /** Violet, to match friends' destination markers and stand apart from your own blue route. */
         const val FRIEND_ROUTE_COLOR = 0xCC7E57C2.toInt()
     }
 }
+
+/** Someone else in the group, as the map draws them. */
+data class MapFriend(
+    val uid: String,
+    val name: String,
+    val position: LatLng,
+    val place: LatLng? = null,
+    val placeName: String? = null,
+    val route: List<LatLng> = emptyList(),
+)
+
+/** A stop as the map draws it. [title] says whose it is, [snippet] why and who is there. */
+data class MapStop(
+    val uid: String,
+    val position: LatLng,
+    val title: String,
+    val snippet: String?,
+    val byLeader: Boolean,
+)

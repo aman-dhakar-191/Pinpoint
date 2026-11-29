@@ -92,6 +92,10 @@ class Guide(
         }
     }
 
+    /** Seconds and metres left to the destination, or null when not guiding. */
+    fun remaining(): Pair<Int, Int>? =
+        if (isGuiding) runCatching { navigator?.currentTimeAndDistance?.let { it.seconds to it.meters } }.getOrNull() else null
+
     /** The points of the route being followed now, or null when there's none. */
     fun routePoints(): List<LatLng>? =
         if (isGuiding) runCatching { navigator?.currentRouteSegment?.latLngs }.getOrNull() else null

@@ -17,11 +17,21 @@ also draws the map.
   sharing show as Live Updates, a chip in the status bar. Older Android shows them as ordinary
   ongoing notifications. Whether a phone maker's own island (such as Xiaomi's) picks them up is
   up to the phone.
-- **Friends**: start sharing for 15 minutes, 1 hour or 4 hours and send the code, or enter a
-  code a friend sent. Both of you see each other on the map. Either of you can **Follow** the
-  other, **Meet halfway** (a point that moves as you both move), or navigate to a place; the
-  other then sees where you're heading and your route, and can **Go there too**. Stopping
-  navigation stops following, so you can swap who leads at any time.
+- **Friends**: start sharing for 15 minutes, 1 hour or 4 hours and send the link (it opens
+  Pinpoint when tapped, in WhatsApp too), show a QR code to someone next to you, or scan or enter
+  a code a friend sent. A group can have up to 10 people, and everyone sees everyone on the map.
+  Each row shows how far away that person is, when they'll arrive where they're heading, and
+  when you'll reach them. You can **Follow** anyone, **Meet in the middle** (a point that moves
+  as the group moves), or navigate to a place; the others see where you're heading and your
+  route, and can **Go there too**.
+  - **Stops**: anyone can put up a stop (where they are or at the pin, with a reason such as
+    Fuel), and everyone sees it on the map and gets a notification. The leader's stop (the
+    person who started the group) shows who has reached it and who is still coming, with a
+    notification as each person arrives.
+  - **Max gap**: the leader can pick how far anyone may drift (500 m to 10 km). When someone goes
+    further from the leader than that, both of them get a notification.
+  - These are worked out on each phone from the locations it already receives, so they add no
+    database traffic, and they work with Pinpoint in the background while you share.
 - **Saved places** also show as chips under the search bar: a tap shows the place, Start goes.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
@@ -78,9 +88,10 @@ button shows while it's on, and it stops by itself when the time runs out.
 3. *Realtime Database → Create database* (Singapore), in locked mode, then paste
    [`firebase/database.rules.json`](firebase/database.rules.json) into its **Rules** tab and
    publish. The rules let only someone with a session's code read it, only until it ends, and
-   let each person write only their own location and plan (where they're heading, and the
-   route). Publish them again whenever this file changes: Pinpoint 0.5 needs the version that
-   lets both people share and adds `plans`, and says so if the database still has older rules.
+   let each person write only their own location, plan (where they're heading, the route and
+   their arrival time) and stop, and let only the leader change the group's settings. Publish
+   them again whenever this file changes: Pinpoint 0.6 needs the version with `stops` and
+   `settings`, and says so when starting or joining if the database still has older rules.
 4. Download `google-services.json` and add its whole contents as the repo secret
    `GOOGLE_SERVICES_JSON`. Never commit the file (git ignores it). Builds without it leave the
    person button out; the Release workflow stops if it's missing.
