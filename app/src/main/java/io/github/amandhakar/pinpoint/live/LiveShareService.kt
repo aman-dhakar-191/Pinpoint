@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -45,6 +46,12 @@ class LiveShareService : Service() {
     private var lastWriteAt = 0L
     private var unwatch: (() -> Unit)? = null
     private var groupWatch: GroupWatch? = null
+    private var lastSession: LiveSession? = null
+    private var lastPoint: Point? = null
+    private var arrivalSentFor: Long? = null
+    private var endingFor: Long? = null
+    /** Ends the group a little after everyone reached the leader's last stop. */
+    private val endAllIn = Runnable { finish(notify = true) }
     private val expire = Runnable { finish(notify = true) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -166,9 +173,41 @@ class LiveShareService : Service() {
         val now = System.currentTimeMillis()
         if (!force && now - lastWriteAt < MIN_WRITE_GAP_MS) return
         lastWriteAt = now
-        LiveCloud.writeLocation(live.code, id, live.name, Point(location.latitude, location.longitude)) {
+        val point = Point(location.latitude, location.longitude)
+        lastPoint = point
+        val battery = getSystemService(BatteryManager::class.java)
+        val level = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+        LiveCloud.writeLocation(live.code, id, live.name, point, level, battery?.isCharging == true) {
             // Refused: the session ended (deleted or out of time).
             finish(notify = true)
+        }
+        checkArrival()
+    }
+
+    /** Records reaching the leader's stop, once for each stop. */
+    private fun checkArrival() {
+        val live = active ?: return
+        val id = uid ?: return
+        val session = lastSession ?: return
+        val stopAt = GroupWatch.arrivalDue(session, id, lastPoint) ?: return
+        if (arrivalSentFor == stopAt) return
+        arrivalSentFor = stopAt
+        LiveCloud.writeArrival(live.code, id, stopAt)
+    }
+
+    /** The leader's phone ends the group once everyone reached the last stop, unless that changes first. */
+    private fun checkAllIn(session: LiveSession) {
+        val live = active ?: return
+        val stop = session.stops[session.owner]
+        val allIn = live.isOwner && stop != null && stop.final && session.members.size >= 2 &&
+            session.arrivedInOrder.size == session.members.size
+        if (allIn && endingFor != stop?.updatedAt) {
+            endingFor = stop?.updatedAt
+            handler.removeCallbacks(endAllIn)
+            handler.postDelayed(endAllIn, END_AFTER_ALL_IN_MS)
+        } else if (!allIn && endingFor != null) {
+            endingFor = null
+            handler.removeCallbacks(endAllIn)
         }
     }
 
@@ -182,7 +221,12 @@ class LiveShareService : Service() {
         val watch = GroupWatch(id)
         groupWatch = watch
         unwatch = LiveCloud.watch(live.code, onChange = { session ->
-            if (session != null && groupWatch === watch) watch.update(session, System.currentTimeMillis()).forEach(::tell)
+            if (session != null && groupWatch === watch) {
+                lastSession = session
+                watch.update(session, System.currentTimeMillis()).forEach(::tell)
+                checkArrival()
+                checkAllIn(session)
+            }
         }, onDenied = {})
     }
 
@@ -193,6 +237,9 @@ class LiveShareService : Service() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
             NotificationChannel(GROUP_CHANNEL, getString(R.string.group_channel), NotificationManager.IMPORTANCE_HIGH),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(SOS_CHANNEL, getString(R.string.sos_channel), NotificationManager.IMPORTANCE_HIGH),
         )
         val (tag, title, body) = when (event) {
             is GroupEvent.StopAdded -> Triple(
@@ -205,6 +252,18 @@ class LiveShareService : Service() {
                 getString(R.string.group_reached_title, event.name, event.leaderName),
                 resources.getQuantityString(R.plurals.group_reached_body, event.reached, event.reached, event.total),
             )
+            is GroupEvent.AllArrived -> Triple(
+                "reached",
+                getString(R.string.group_all_in_title),
+                getString(if (event.final && active?.isOwner == true) R.string.group_all_in_ending else R.string.group_all_in_body),
+            )
+            is GroupEvent.StatusPosted -> Triple("status:${event.uid}", getString(R.string.group_status_title, event.name, event.text), getString(R.string.group_stop_body))
+            is GroupEvent.BatteryLow -> Triple(
+                "battery:${event.uid}",
+                getString(R.string.group_battery_title, event.name, event.level),
+                getString(R.string.group_battery_body),
+            )
+            is GroupEvent.SosSent -> Triple("sos:${event.uid}", getString(R.string.group_sos_title, event.name), getString(R.string.group_sos_body))
             is GroupEvent.YouDrifted -> Triple(
                 "gap:me",
                 getString(R.string.group_you_drifted_title, distance(event.distanceM), event.leaderName),
@@ -221,13 +280,14 @@ class LiveShareService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(this, GROUP_CHANNEL)
+        val sos = event is GroupEvent.SosSent
+        val notification = NotificationCompat.Builder(this, if (sos) SOS_CHANNEL else GROUP_CHANNEL)
             .setSmallIcon(R.drawable.ic_group)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setCategory(if (sos) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         try {
@@ -249,6 +309,11 @@ class LiveShareService : Service() {
         unwatch?.invoke()
         unwatch = null
         groupWatch = null
+        lastSession = null
+        lastPoint = null
+        arrivalSentFor = null
+        endingFor = null
+        handler.removeCallbacks(endAllIn)
     }
 
     private fun pickProvider(manager: LocationManager, fine: Boolean): String? {
@@ -301,6 +366,8 @@ class LiveShareService : Service() {
         private const val CHANNEL = "live_location"
         private const val NOTIFICATION_ID = 7
         private const val GROUP_CHANNEL = "group_alerts"
+        private const val SOS_CHANNEL = "group_sos"
+        private const val END_AFTER_ALL_IN_MS = 2 * 60_000L
 
         /** Group alerts share one id and differ by tag, so each person's alert replaces the last. */
         private const val GROUP_NOTIFICATION_ID = 8

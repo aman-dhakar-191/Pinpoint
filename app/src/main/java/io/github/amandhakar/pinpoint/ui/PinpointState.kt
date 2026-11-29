@@ -42,11 +42,35 @@ data class LiveUi(
     val maxGapM: Int? = null,
     /** Stops people put up, the leader's first, then yours, then the rest. */
     val stops: List<StopUi> = emptyList(),
+    /** Your own quick status, while it shows. */
+    val myStatus: String? = null,
+    /** Whether you have an SOS out. */
+    val mySos: Boolean = false,
+    /**
+     * On a ride with somewhere to be (anyone heading to a place, or the leader's stop up), Meet
+     * halfway gives way to Regroup. Null when nobody has a destination.
+     */
+    val regroup: Regroup? = null,
 ) {
     val myStop: StopUi? get() = stops.firstOrNull { it.mine }
 
     /** Whether anyone else has joined and their location is in. */
     val friendHere: Boolean get() = friends.isNotEmpty()
+}
+
+/** What Regroup does for you. */
+enum class Regroup {
+    /** Head to the leader's stop. */
+    TO_STOP,
+
+    /** You lead and have no stop up: put one up where you are. */
+    PUT_UP_STOP,
+
+    /** No stop yet: ask the leader for one. */
+    ASK_LEADER,
+
+    /** You lead and your stop is up: the group is coming to you. */
+    AT_YOUR_STOP,
 }
 
 /** Someone else in the group, as the card shows them. */
@@ -76,6 +100,16 @@ data class Friend(
      * whether you are.
      */
     val pastGap: Boolean = false,
+    /** Their quick status, while it shows. */
+    val status: String? = null,
+    /** Their battery percentage, when their Pinpoint sends it. */
+    val battery: Int? = null,
+    val charging: Boolean = false,
+    /** When they sent an SOS, if they have one out, and where from. */
+    val sosAt: Long? = null,
+    val sosPoint: Point? = null,
+    /** Their colour on the map: their marker, route and destination. An index into the map's palette. */
+    val color: Int = 0,
 )
 
 /** A stop someone put up for the group. */
@@ -92,7 +126,29 @@ data class StopUi(
     val reached: Int = 0,
     val total: Int = 0,
     val coming: List<String> = emptyList(),
+    /** For the leader's stop: who got there, in order, and when. */
+    val arrived: List<Pair<String, Long>> = emptyList(),
+    /** The leader's last stop: the group ends once everyone is in. */
+    val final: Boolean = false,
 )
+
+/** A meetup spot as the planner shows it. */
+data class SpotUi(
+    val index: Int,
+    val name: String,
+    val address: String?,
+    val point: Point,
+    val rating: Double?,
+    val ratings: Int?,
+    /** Each person's straight-line distance to it, you first. */
+    val distances: List<Pair<String, Double>>,
+)
+
+/** Someone in the meetup planner, and where they're coming from. Nobody shares anything. */
+data class MeetupPerson(val id: Long, val name: String, val placeName: String?, val point: Point)
+
+/** Choosing where a friend is coming from: by search, or by long-pressing the map. */
+data class MeetupPick(val name: String, val onMap: Boolean)
 
 /** Which live-location dialog is open. */
 sealed interface LiveDialog {
@@ -110,6 +166,9 @@ sealed interface LiveDialog {
 
     /** The leader picks how far anyone may drift. */
     data object Gap : LiveDialog
+
+    /** Send a quick status such as "5 min away". */
+    data object Status : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */
@@ -147,6 +206,16 @@ class PinpointState {
     var liveDialog by mutableStateOf<LiveDialog?>(null)
     var liveBusy by mutableStateOf(false)
     var liveProblem by mutableStateOf<Int?>(null)
+
+    // Meetup planner
+    var meetupOpen by mutableStateOf(false)
+    var meetupPeople by mutableStateOf<List<MeetupPerson>>(emptyList())
+    var meetupIncludeMe by mutableStateOf(true)
+    var meetupAdding by mutableStateOf(false)
+    var meetupPick by mutableStateOf<MeetupPick?>(null)
+    var meetupSpots by mutableStateOf<List<SpotUi>>(emptyList())
+    var meetupBusy by mutableStateOf(false)
+    var meetupProblem by mutableStateOf<Int?>(null)
     var savedName by mutableStateOf("")
     /** Following your friend or meeting halfway, rather than navigating to a pin. */
     var liveGoal by mutableStateOf<LiveGoal?>(null)

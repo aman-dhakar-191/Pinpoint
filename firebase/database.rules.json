@@ -33,6 +33,12 @@
             "lng": {
               ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
             },
+            "battery": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+            },
+            "charging": {
+              ".validate": "newData.isBoolean()"
+            },
             "updatedAt": {
               ".validate": "newData.val() === now"
             },
@@ -93,7 +99,58 @@
             "reason": {
               ".validate": "newData.isString() && newData.val().length <= 40"
             },
+            "final": {
+              ".validate": "newData.isBoolean() && (newData.val() === false || root.child('sessions').child($code).child('meta/owner').val() === auth.uid)"
+            },
             "updatedAt": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "arrivals": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
+            ".validate": "newData.hasChildren(['stopAt', 'at'])",
+            "stopAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "at": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "status": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
+            ".validate": "newData.hasChildren(['text', 'at'])",
+            "text": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40"
+            },
+            "at": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "sos": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'at'])",
+            "lat": {
+              ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+            },
+            "lng": {
+              ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+            },
+            "at": {
               ".validate": "newData.val() === now"
             },
             "$other": {

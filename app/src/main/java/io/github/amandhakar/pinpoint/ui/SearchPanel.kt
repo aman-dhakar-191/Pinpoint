@@ -78,14 +78,19 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                     value = state.searchQuery,
                     onValueChange = actions::searchChanged,
                     placeholder = {
+                        val pick = state.meetupPick?.takeIf { !it.onMap }
                         Text(
-                            stringResource(
-                                when (state.choosingFor) {
-                                    SavedKind.HOME -> R.string.search_hint_home
-                                    SavedKind.WORK -> R.string.search_hint_work
-                                    else -> R.string.search_hint
-                                },
-                            ),
+                            if (pick != null) {
+                                stringResource(R.string.meetup_pick_search, pick.name)
+                            } else {
+                                stringResource(
+                                    when (state.choosingFor) {
+                                        SavedKind.HOME -> R.string.search_hint_home
+                                        SavedKind.WORK -> R.string.search_hint_work
+                                        else -> R.string.search_hint
+                                    },
+                                )
+                            },
                         )
                     },
                     singleLine = true,

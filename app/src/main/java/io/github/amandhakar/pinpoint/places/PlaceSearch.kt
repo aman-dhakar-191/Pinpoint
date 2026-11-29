@@ -9,7 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.amandhakar.pinpoint.BuildConfig
+import io.github.amandhakar.pinpoint.live.Meetup
 import io.github.amandhakar.pinpoint.live.Point
+import io.github.amandhakar.pinpoint.live.Spot
+import io.github.amandhakar.pinpoint.live.SpotKind
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -72,6 +75,34 @@ class PlaceSearch(private val context: Context) {
                 null
             }
             main.post { onResult(point?.let { place.copy(point = it) }) }
+        }
+    }
+
+    /**
+     * Places near [center] for a group to meet at: one Nearby Search request, which Pinpoint only
+     * sends when someone taps Find spots. [onResult] gets the places, or null, and whether the key
+     * isn't allowed to use Places.
+     */
+    fun nearby(center: Point, radiusM: Double, kind: SpotKind, onResult: (spots: List<Spot>?, placesOff: Boolean) -> Unit) {
+        if (BuildConfig.MAPS_API_KEY.isEmpty()) {
+            onResult(null, true)
+            return
+        }
+        executor.execute {
+            var off = false
+            val spots = try {
+                Meetup.nearbySpots(
+                    request("POST", "$PLACES/places:searchNearby", Meetup.nearbyBody(center, radiusM, kind), fieldMask = Meetup.NEARBY_FIELDS),
+                )
+            } catch (e: PlacesUnavailable) {
+                Log.w(TAG, "Nearby search unavailable: ${e.message}")
+                off = true
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "Nearby search failed", e)
+                null
+            }
+            main.post { onResult(spots, off) }
         }
     }
 
