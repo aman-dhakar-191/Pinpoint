@@ -64,9 +64,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.live.GroupWatch
-import io.github.amandhakar.pinpoint.live.SpotKind
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -128,17 +129,8 @@ interface LiveActions {
     /** Says how to send an SOS, after a tap that wasn't held long enough. */
     fun sosHint()
 
-    /** Looks for meetup spots near the middle of the group and shares the best few. */
-    fun findMeetup(kind: SpotKind)
-
-    /** Votes for a meetup spot, or takes the vote back. */
-    fun voteSpot(index: Int)
-
-    /** Drops a pin on a meetup spot. */
-    fun goToSpot(index: Int)
-
-    /** The leader makes a spot the group's last stop, so everyone heads there. */
-    fun meetAtSpot(index: Int)
+    /** Brings the group back together at the leader's stop, as [LiveUi.regroup] says. */
+    fun regroup()
 
     fun clearStop()
 
@@ -211,19 +203,6 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                 )
             }
             live.stops.forEach { StopRow(it, live, actions) }
-            live.meetup?.let { meetup ->
-                val votes = meetup.spots.sumOf { it.voters.size }
-                Banner(
-                    stringResource(
-                        R.string.meetup_card,
-                        stringResource(R.string.meetup_open),
-                        if (votes == 0) stringResource(R.string.meetup_no_votes) else pluralStringResource(R.plurals.meetup_votes, votes, votes, meetup.spots.flatMap { it.voters }.distinct().joinToString(", ")),
-                    ),
-                    danger = false,
-                ) {
-                    TextButton(onClick = { actions.chooseLive(LiveDialog.Meetup) }) { Text(stringResource(R.string.meetup_vote)) }
-                }
-            }
             if (friends.isEmpty()) {
                 Text(
                     stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code)),
@@ -243,12 +222,30 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                         FriendRow(friend, live, actions)
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = actions::meetHalfway, enabled = live.following == null, modifier = Modifier.weight(1f)) {
+                val regroup = live.regroup
+                if (regroup == null) {
+                    OutlinedButton(
+                        onClick = actions::meetHalfway,
+                        enabled = live.following == null,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    ) {
                         Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
                     }
-                    OutlinedButton(onClick = { actions.chooseLive(LiveDialog.Meetup) }, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.meetup_find))
+                } else if (regroup != Regroup.AT_YOUR_STOP) {
+                    val leader = live.leaderName ?: stringResource(R.string.live_the_leader)
+                    OutlinedButton(
+                        onClick = actions::regroup,
+                        enabled = regroup != Regroup.TO_STOP || live.following == null,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    ) {
+                        Text(
+                            when (regroup) {
+                                Regroup.TO_STOP -> stringResource(R.string.live_regroup_at, leader)
+                                Regroup.PUT_UP_STOP -> stringResource(R.string.live_regroup_here)
+                                Regroup.ASK_LEADER -> stringResource(R.string.live_regroup_ask, leader)
+                                Regroup.AT_YOUR_STOP -> ""
+                            },
+                        )
                     }
                 }
             }
@@ -337,10 +334,19 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
                 stringResource(R.string.live_leader).takeIf { friend.isLeader },
                 stringResource(R.string.live_at_stop).takeIf { friend.atStop },
             ).joinToString(" · ")
-            Text(
-                if (tags.isEmpty()) friend.name else "${friend.name} · $tags",
-                style = MaterialTheme.typography.titleSmall,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Their colour on the map, so you can tell whose route is whose.
+                Box(
+                    Modifier
+                        .size(10.dp)
+                        .background(Color(FriendColors.argb(friend.color)), CircleShape),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (tags.isEmpty()) friend.name else "${friend.name} · $tags",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
             // Announced when it changes, such as someone starting to follow you.
             doing?.let {
                 Text(
@@ -480,7 +486,6 @@ fun LiveDialogs(state: PinpointState, actions: LiveActions) {
         LiveDialog.AddStop -> AddStopDialog(state, actions)
         LiveDialog.Gap -> state.live?.let { GapDialog(it.maxGapM, actions) }
         LiveDialog.Status -> state.live?.let { StatusDialog(it.myStatus, actions) }
-        LiveDialog.Meetup -> state.live?.let { MeetupSheet(it, state, actions) }
     }
 }
 
@@ -700,106 +705,8 @@ private fun StatusDialog(current: String?, actions: LiveActions) {
     )
 }
 
-/** Find meetup spots near the middle, see how far each is for everyone, vote, and (the leader) pick one. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun MeetupSheet(live: LiveUi, state: PinpointState, actions: LiveActions) {
-    var kind by rememberSaveable { mutableStateOf(SpotKind.CAFE) }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val meetup = live.meetup
-    ModalBottomSheet(onDismissRequest = actions::closeLiveDialog, sheetState = sheet) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(stringResource(R.string.meetup_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-            Text(stringResource(R.string.meetup_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    SpotKind.CAFE to R.string.meetup_kind_cafe,
-                    SpotKind.FOOD to R.string.meetup_kind_food,
-                    SpotKind.MALL to R.string.meetup_kind_mall,
-                    SpotKind.PARK to R.string.meetup_kind_park,
-                ).forEach { (value, label) ->
-                    FilterChip(selected = kind == value, onClick = { kind = value }, label = { Text(stringResource(label)) })
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { actions.findMeetup(kind) }, enabled = !state.meetupBusy) {
-                    Text(stringResource(if (meetup == null) R.string.meetup_search else R.string.meetup_search_again))
-                }
-                if (state.meetupBusy) {
-                    Spacer(Modifier.width(16.dp))
-                    CircularProgressIndicator(Modifier.size(24.dp))
-                }
-            }
-            state.meetupProblem?.let {
-                Text(
-                    stringResource(it),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            if (meetup != null) {
-                Text(
-                    stringResource(R.string.meetup_found_by, meetup.byName),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                meetup.spots.forEach { SpotCard(it, live, actions) }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SpotCard(spot: SpotUi, live: LiveUi, actions: LiveActions) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${spot.index + 1}. ${spot.name}", style = MaterialTheme.typography.titleMedium)
-            spot.rating?.let { rating ->
-                Text(
-                    stringResource(R.string.meetup_rating, String.format("%.1f", rating), spot.ratings?.let { if (it >= 1000) String.format("%.1fk", it / 1000.0) else "$it" } ?: "0"),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            spot.address?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Text(
-                spot.distances.joinToString(" · ") { (name, m) -> "$name ${shortDistance(m)}" },
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(
-                if (spot.voters.isEmpty()) stringResource(R.string.meetup_no_votes)
-                else pluralStringResource(R.plurals.meetup_votes, spot.voters.size, spot.voters.size, spot.voters.joinToString(", ")),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val voteLabel = stringResource(if (spot.myVote) R.string.meetup_unvote_name else R.string.meetup_vote_name, spot.name)
-                if (spot.myVote) {
-                    Button(onClick = { actions.voteSpot(spot.index) }, modifier = Modifier.semantics { contentDescription = voteLabel }) {
-                        Text(stringResource(R.string.meetup_voted))
-                    }
-                } else {
-                    OutlinedButton(onClick = { actions.voteSpot(spot.index) }, modifier = Modifier.semantics { contentDescription = voteLabel }) {
-                        Text(stringResource(R.string.meetup_vote))
-                    }
-                }
-                TextButton(onClick = { actions.goToSpot(spot.index) }, enabled = live.following == null) { Text(stringResource(R.string.meetup_go)) }
-                if (live.isOwner) {
-                    TextButton(onClick = { actions.meetAtSpot(spot.index) }) { Text(stringResource(R.string.meetup_meet_here)) }
-                }
-            }
-        }
-    }
-}
-
 /** A distance without "away", such as "850 m" or "2.3 km", for the meetup list. */
-private fun shortDistance(meters: Double): String =
+internal fun shortDistance(meters: Double): String =
     if (meters < 1000) "${((meters / 10).roundToInt() * 10).coerceAtLeast(10)} m"
     else String.format("%.1f km", meters / 1000)
 

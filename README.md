@@ -31,10 +31,11 @@ also draws the map.
     the last one, and the group then ends by itself 2 minutes after everyone is in.
   - **Max gap**: the leader can pick how far anyone may drift (500 m to 10 km). When someone goes
     further from the leader than that, both of them get a notification.
-  - **Meetup spots**: anyone can look for a café, restaurant, mall or park near the middle of the
-    group. Pinpoint shows the best three, picked so that nobody has much further to go than the
-    others and well-rated places win close calls, with each person's distance as the crow flies.
-    Everyone can vote, and the leader's **Meet here** makes it the group's last stop.
+  - **Regroup**: once anyone is heading to a place, or the leader has a stop up, **Meet halfway**
+    becomes **Regroup**. It takes you to the leader's stop; with no stop yet, the leader puts one
+    up where they are, and anyone else asks them to.
+  - **Routes**: everyone sees everyone else's route and destination, the leader included, each
+    person in their own colour (the dot by their name in the card).
   - **Status**: a one-tap line such as "5 min away" or "Stuck in traffic", or your own words, that
     the group sees for 30 minutes.
   - **Battery**: everyone sees each other's battery level, and the group is told when someone's
@@ -43,6 +44,11 @@ also draws the map.
     urgent notification. It only alerts the group, not emergency services.
   - Gap alerts, arrivals and the rest are worked out on each phone from what it already
     receives, and they work with Pinpoint in the background while you share.
+- **Meetup**: plan where to meet without anyone sharing their location. Add where each friend
+  is coming from (search, a saved place, the dropped pin, or a long-press on the map), pick a
+  café, restaurant, mall or park, and Pinpoint shows the best three near the middle: picked so
+  nobody has much further to go than the others, with well-rated places winning close calls,
+  and each person's distance as the crow flies. **Go** navigates there, **Share** sends it.
 - **Saved places** also show as chips under the search bar: a tap shows the place, Start goes.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
@@ -83,8 +89,8 @@ month. Without Places on the key, search falls back to Android's built-in geocod
 but finds fewer shops and landmarks. Pin names and addresses always come from Android's geocoder,
 and tapping a named place on the map costs nothing.
 
-Meetup spots use Places Nearby Search, once when someone taps **Find spots** (twice if the first
-search finds fewer than three places); the others get the results through Firebase. It asks for
+Meetup spots use Places Nearby Search, once when you tap **Find spots** (twice if the first
+search finds fewer than three places). It asks for
 ratings, which Google bills as Nearby Search Enterprise, with fewer free requests a month than
 search (1,000 as of November 2026). Without Places on the key, meetup spots say so and the rest
 of the app works as before.
@@ -106,10 +112,10 @@ button shows while it's on, and it stops by itself when the time runs out.
    [`firebase/database.rules.json`](firebase/database.rules.json) into its **Rules** tab and
    publish. The rules let only someone with a session's code read it, only until it ends, and
    let each person write only their own location, plan (where they're heading, the route and
-   their arrival time), stop, arrival, status, SOS and vote, let any member share meetup spots,
-   and let only the leader change the group's settings or set a last stop. Publish them again
-   whenever this file changes: Pinpoint 0.7 needs the version with `status`, `sos`, `meetup` and
-   `votes`, and says so when starting or joining if the database still has older rules.
+   their arrival time), stop, arrival, status and SOS, and let only the leader change the
+   group's settings or set a last stop. Publish them again whenever this file changes: Pinpoint
+   0.7 needs the version with `arrivals`, `status` and `sos`, and says so when starting or
+   joining if the database still has older rules.
 4. Download `google-services.json` and add its whole contents as the repo secret
    `GOOGLE_SERVICES_JSON`. Never commit the file (git ignores it). Builds without it leave the
    person button out; the Release workflow stops if it's missing.

@@ -88,19 +88,17 @@ class GroupWatchTest {
     }
 
     @Test
-    fun statusBatteryAndMeetupAreTold() {
+    fun statusAndBatteryAreTold() {
         val watch = GroupWatch("ravi")
         val full = listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 60))
         watch.update(session(full), now)
         val low = listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 12))
         val s = session(low).copy(
             statuses = mapOf("sam" to Status("Stuck in traffic", now - 1_000)),
-            meetup = MeetupPost("lead", 7, SpotKind.CAFE, listOf(Spot("Cafe", null, base))),
         )
         val events = watch.update(s, now)
         assertTrue(events.contains(GroupEvent.StatusPosted("sam", "Sam", "Stuck in traffic")))
         assertTrue(events.contains(GroupEvent.BatteryLow("sam", "Sam", 12)))
-        assertTrue(events.contains(GroupEvent.MeetupSuggested("lead", "Lead", 1)))
         assertTrue(watch.update(s, now).isEmpty())
         // Charging clears it, so a later drop is told again.
         watch.update(session(listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 12, charging = true))), now)

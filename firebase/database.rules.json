@@ -158,63 +158,6 @@
             }
           }
         },
-        "meetup": {
-          ".write": "auth != null && root.child('sessions').child($code).child('members').child(auth.uid).exists() && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
-          ".validate": "newData.hasChildren(['by', 'at', 'spots']) && newData.child('by').val() === auth.uid",
-          "by": {
-            ".validate": "newData.isString()"
-          },
-          "at": {
-            ".validate": "newData.val() === now"
-          },
-          "kind": {
-            ".validate": "newData.isString() && newData.val().length <= 20"
-          },
-          "spots": {
-            "$i": {
-              ".validate": "$i.matches(/^[0-4]$/) && newData.hasChildren(['name', 'lat', 'lng'])",
-              "name": {
-                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80"
-              },
-              "address": {
-                ".validate": "newData.isString() && newData.val().length <= 160"
-              },
-              "lat": {
-                ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
-              },
-              "lng": {
-                ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
-              },
-              "rating": {
-                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5"
-              },
-              "ratings": {
-                ".validate": "newData.isNumber() && newData.val() >= 0"
-              },
-              "$other": {
-                ".validate": false
-              }
-            }
-          },
-          "$other": {
-            ".validate": false
-          }
-        },
-        "votes": {
-          "$uid": {
-            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
-            ".validate": "newData.hasChildren(['spot', 'for'])",
-            "spot": {
-              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4"
-            },
-            "for": {
-              ".validate": "newData.isNumber()"
-            },
-            "$other": {
-              ".validate": false
-            }
-          }
-        },
         "settings": {
           ".write": "auth != null && root.child('sessions').child($code).child('meta/owner').val() === auth.uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
           "maxGapM": {

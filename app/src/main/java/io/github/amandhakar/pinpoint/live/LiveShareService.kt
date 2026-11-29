@@ -264,11 +264,6 @@ class LiveShareService : Service() {
                 getString(R.string.group_battery_body),
             )
             is GroupEvent.SosSent -> Triple("sos:${event.uid}", getString(R.string.group_sos_title, event.name), getString(R.string.group_sos_body))
-            is GroupEvent.MeetupSuggested -> Triple(
-                "meetup",
-                resources.getQuantityString(R.plurals.group_meetup_title, event.count, event.name, event.count),
-                getString(R.string.group_meetup_body),
-            )
             is GroupEvent.YouDrifted -> Triple(
                 "gap:me",
                 getString(R.string.group_you_drifted_title, distance(event.distanceM), event.leaderName),

@@ -46,13 +46,31 @@ data class LiveUi(
     val myStatus: String? = null,
     /** Whether you have an SOS out. */
     val mySos: Boolean = false,
-    /** Spots someone found to meet at, with the group's votes. */
-    val meetup: MeetupUi? = null,
+    /**
+     * On a ride with somewhere to be (anyone heading to a place, or the leader's stop up), Meet
+     * halfway gives way to Regroup. Null when nobody has a destination.
+     */
+    val regroup: Regroup? = null,
 ) {
     val myStop: StopUi? get() = stops.firstOrNull { it.mine }
 
     /** Whether anyone else has joined and their location is in. */
     val friendHere: Boolean get() = friends.isNotEmpty()
+}
+
+/** What Regroup does for you. */
+enum class Regroup {
+    /** Head to the leader's stop. */
+    TO_STOP,
+
+    /** You lead and have no stop up: put one up where you are. */
+    PUT_UP_STOP,
+
+    /** No stop yet: ask the leader for one. */
+    ASK_LEADER,
+
+    /** You lead and your stop is up: the group is coming to you. */
+    AT_YOUR_STOP,
 }
 
 /** Someone else in the group, as the card shows them. */
@@ -90,6 +108,8 @@ data class Friend(
     /** When they sent an SOS, if they have one out, and where from. */
     val sosAt: Long? = null,
     val sosPoint: Point? = null,
+    /** Their colour on the map: their marker, route and destination. An index into the map's palette. */
+    val color: Int = 0,
 )
 
 /** A stop someone put up for the group. */
@@ -112,14 +132,7 @@ data class StopUi(
     val final: Boolean = false,
 )
 
-/** Meetup spots for the group, as the sheet shows them. */
-data class MeetupUi(
-    val at: Long,
-    /** Who found them, "You" when it was you. */
-    val byName: String,
-    val spots: List<SpotUi>,
-)
-
+/** A meetup spot as the planner shows it. */
 data class SpotUi(
     val index: Int,
     val name: String,
@@ -129,9 +142,13 @@ data class SpotUi(
     val ratings: Int?,
     /** Each person's straight-line distance to it, you first. */
     val distances: List<Pair<String, Double>>,
-    val voters: List<String>,
-    val myVote: Boolean,
 )
+
+/** Someone in the meetup planner, and where they're coming from. Nobody shares anything. */
+data class MeetupPerson(val id: Long, val name: String, val placeName: String?, val point: Point)
+
+/** Choosing where a friend is coming from: by search, or by long-pressing the map. */
+data class MeetupPick(val name: String, val onMap: Boolean)
 
 /** Which live-location dialog is open. */
 sealed interface LiveDialog {
@@ -152,9 +169,6 @@ sealed interface LiveDialog {
 
     /** Send a quick status such as "5 min away". */
     data object Status : LiveDialog
-
-    /** Find, vote on and pick a meetup spot. */
-    data object Meetup : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */
@@ -192,6 +206,14 @@ class PinpointState {
     var liveDialog by mutableStateOf<LiveDialog?>(null)
     var liveBusy by mutableStateOf(false)
     var liveProblem by mutableStateOf<Int?>(null)
+
+    // Meetup planner
+    var meetupOpen by mutableStateOf(false)
+    var meetupPeople by mutableStateOf<List<MeetupPerson>>(emptyList())
+    var meetupIncludeMe by mutableStateOf(true)
+    var meetupAdding by mutableStateOf(false)
+    var meetupPick by mutableStateOf<MeetupPick?>(null)
+    var meetupSpots by mutableStateOf<List<SpotUi>>(emptyList())
     var meetupBusy by mutableStateOf(false)
     var meetupProblem by mutableStateOf<Int?>(null)
     var savedName by mutableStateOf("")

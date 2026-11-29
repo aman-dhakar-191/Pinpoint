@@ -98,6 +98,12 @@
     <string name="live_follow_name">Follow %1$s</string>
     <string name="live_meet_halfway">Meet halfway</string>
     <string name="live_meet_middle">Meet in the middle</string>
+    <string name="live_regroup_at">Regroup at %1$s\'s stop</string>
+    <string name="live_regroup_here">Regroup here: put up a stop</string>
+    <string name="live_regroup_ask">Ask %1$s to regroup</string>
+    <string name="live_regroup_status">Can we regroup? Put up a stop.</string>
+    <string name="live_regroup_asked">Asked the leader to put up a stop</string>
+    <string name="live_the_leader">the leader</string>
     <string name="live_end_for_all">End for everyone</string>
     <string name="live_invite">Invite more</string>
     <string name="duration_min">%1$d min</string>
@@ -249,7 +255,7 @@
     <string name="group_you_drifted_title">You\'re %1$s from %2$s</string>
     <string name="group_member_drifted_title">%1$s is %2$s</string>
     <string name="group_gap_body">That\'s more than the %1$s gap your group set.</string>
-    <!-- Status, battery, arrivals, SOS and meetup spots -->
+    <!-- Status, battery, arrivals and SOS -->
     <string name="group_all_in_title">Everyone\'s here</string>
     <string name="group_all_in_body">The whole group reached the stop.</string>
     <string name="group_all_in_ending">That was the last stop, so the group ends in 2 minutes.</string>
@@ -259,11 +265,6 @@
     <string name="sos_channel">SOS from your group</string>
     <string name="group_sos_title">SOS from %1$s</string>
     <string name="group_sos_body">Open Pinpoint to see where they are. Pinpoint only alerts your group, not emergency services.</string>
-    <plurals name="group_meetup_title">
-        <item quantity="one">%1$s found %2$d meetup spot</item>
-        <item quantity="other">%1$s found %2$d meetup spots</item>
-    </plurals>
-    <string name="group_meetup_body">Open Pinpoint to vote.</string>
 
     <string name="live_status">Status</string>
     <string name="status_title">Your status</string>
@@ -297,34 +298,43 @@
     <string name="sos_from">SOS from %1$s at %2$s</string>
     <string name="sos_marker">SOS: %1$s</string>
 
-    <string name="meetup_find">Find a meetup spot</string>
-    <string name="meetup_open">Meetup spots</string>
-    <string name="meetup_title">Meetup spot</string>
-    <string name="meetup_body">Pinpoint looks near the middle of the group for well-rated places, and puts first the ones where nobody travels much further than the others. Distances are in a straight line.</string>
+    <!-- Meetup planner: friends' places, without live sharing -->
+    <string name="meetup_open">Meetup</string>
+    <string name="meetup_title">Plan a meetup</string>
+    <string name="meetup_body">Add where each friend will be coming from. Pinpoint finds well-rated places near the middle and puts first the ones where nobody travels much further than the others. Nobody needs to share their location. Distances are in a straight line.</string>
+    <string name="meetup_people">Who\'s coming</string>
+    <string name="meetup_you_here">You, from where you are</string>
+    <string name="meetup_you_no_location">You (your location isn\'t in yet)</string>
+    <string name="meetup_include_me">Count me in</string>
+    <string name="meetup_add_friend">Add a friend</string>
+    <string name="meetup_remove">Remove %1$s</string>
+    <string name="meetup_friend_name">Friend\'s name</string>
+    <string name="meetup_add_title">Where is %1$s coming from?</string>
+    <string name="meetup_add_title_blank">Where is your friend coming from?</string>
+    <string name="meetup_from_search">Search for a place</string>
+    <string name="meetup_from_map">Pick on the map</string>
+    <string name="meetup_from_pin">Use the dropped pin</string>
+    <string name="meetup_from_saved">Saved places</string>
+    <string name="meetup_pick_search">Search for where %1$s is coming from</string>
+    <string name="meetup_pick_map">Long-press where %1$s is coming from</string>
+    <string name="meetup_pick_cancel">Cancel</string>
+    <string name="meetup_a_friend">Friend %1$d</string>
+    <string name="meetup_find_spots">Find spots</string>
+    <string name="meetup_show">Show</string>
+    <string name="meetup_go_there">Go</string>
+    <string name="meetup_share">Share</string>
+    <string name="meetup_share_text">Let\'s meet at %1$s: %2$s</string>
+    <string name="meetup_share_with">Share the meetup spot</string>
+    <string name="meetup_need_people">Add at least two people to find a fair spot.</string>
+    <string name="meetup_none">No spots found near the middle. Try another kind.</string>
+    <string name="meetup_clear">Start over</string>
     <string name="meetup_kind_cafe">Cafe</string>
     <string name="meetup_kind_food">Food</string>
     <string name="meetup_kind_mall">Mall</string>
     <string name="meetup_kind_park">Park</string>
     <string name="meetup_search">Find spots</string>
     <string name="meetup_search_again">Find again</string>
-    <string name="meetup_found_by">Found by %1$s</string>
-    <string name="meetup_vote">Vote</string>
-    <string name="meetup_voted">Voted</string>
-    <string name="meetup_vote_name">Vote for %1$s</string>
-    <string name="meetup_unvote_name">Take back your vote for %1$s</string>
-    <string name="meetup_go">Show</string>
-    <string name="meetup_meet_here">Meet here</string>
-    <string name="meetup_reason">Meetup</string>
-    <string name="meetup_chosen">Meetup set. Everyone gets a notification and can head there.</string>
-    <plurals name="meetup_votes">
-        <item quantity="one">%1$d vote: %2$s</item>
-        <item quantity="other">%1$d votes: %2$s</item>
-    </plurals>
-    <string name="meetup_no_votes">No votes yet</string>
     <string name="meetup_rating">%1$s stars (%2$s)</string>
-    <string name="meetup_need_people">Meetup spots need at least one other person\'s location.</string>
-    <string name="meetup_none">No spots found near the middle of the group. Try another kind.</string>
     <string name="meetup_places_off">Spot search needs Places API (New) turned on for your Maps key in Google Cloud.</string>
     <string name="meetup_failed">Couldn\'t search for spots. Check your connection and try again.</string>
-    <string name="meetup_card">%1$s · %2$s</string>
 </resources>

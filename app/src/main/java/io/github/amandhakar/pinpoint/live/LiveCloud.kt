@@ -89,11 +89,6 @@ data class Status(val text: String, val at: Long)
 /** An SOS: where the sender was when they sent it. */
 data class Sos(val point: Point, val at: Long)
 
-/** Spots someone found for the group to meet at. Votes for it carry its [at]. */
-data class MeetupPost(val by: String, val at: Long, val kind: SpotKind?, val spots: List<Spot>)
-
-data class Vote(val spot: Int, val forAt: Long)
-
 data class LiveSession(
     val code: String,
     val owner: String,
@@ -108,8 +103,6 @@ data class LiveSession(
     val arrivals: Map<String, Arrival> = emptyMap(),
     val statuses: Map<String, Status> = emptyMap(),
     val sos: Map<String, Sos> = emptyMap(),
-    val meetup: MeetupPost? = null,
-    val votes: Map<String, Vote> = emptyMap(),
 ) {
     /** Who has reached the leader's current stop, in the order they got there. */
     val arrivedInOrder: List<String>
@@ -119,13 +112,6 @@ data class LiveSession(
             return arrivals.filter { (uid, a) -> uid in here && a.stopAt == stop.updatedAt }
                 .entries.sortedBy { it.value.at }.map { it.key }
         }
-
-    /** Votes for the current meetup spots, by spot index. */
-    val currentVotes: Map<String, Int>
-        get() {
-            val post = meetup ?: return emptyMap()
-            return votes.filterValues { it.forAt == post.at && it.spot in post.spots.indices }.mapValues { it.value.spot }
-        }
 }
 
 /**
@@ -133,15 +119,13 @@ data class LiveSession(
  *
  * Layout (rules in firebase/database.rules.json):
  * sessions/{code}/meta = {owner, mode, expiresAt}
- * sessions/{code}/members/{uid} = {name, lat, lng, updatedAt}
+ * sessions/{code}/members/{uid} = {name, lat, lng, battery?, charging?, updatedAt}
  * sessions/{code}/plans/{uid} = {goal?, target?, placeName?, placeLat?, placeLng?, route?, etaAt?, remainingM?, updatedAt}
  * sessions/{code}/stops/{uid} = {lat, lng, placeName?, reason?, updatedAt}
  * sessions/{code}/stops/{uid} gains final? (the leader's last stop)
  * sessions/{code}/arrivals/{uid} = {stopAt, at}: when they reached the leader's stop
  * sessions/{code}/status/{uid} = {text, at}
  * sessions/{code}/sos/{uid} = {lat, lng, at}
- * sessions/{code}/meetup = {by, at, kind?, spots: {0..4: {name, address?, lat, lng, rating?, ratings?}}}
- * sessions/{code}/votes/{uid} = {spot, for}: for is the meetup's at
  * sessions/{code}/settings = {maxGapM?}, which only the owner (the group's leader) can write
  *
  * A session is a group: anyone with the code can join, up to [MAX_MEMBERS]. The code is the only
@@ -152,8 +136,6 @@ object LiveCloud {
     private const val TAG = "PinpointLive"
     private const val MAX_PLACE_NAME = 80
     private const val MAX_REASON = 40
-    private const val MAX_ADDRESS = 160
-    private const val MAX_SPOTS = 5
 
     /** The most people in one session, so the map and the card stay readable. */
     const val MAX_MEMBERS = 10
@@ -330,35 +312,6 @@ object LiveCloud {
         })
     }
 
-    /** Shares meetup spots with the group, replacing any found before. */
-    fun writeMeetup(code: String, uid: String, kind: SpotKind, spots: List<Spot>, onDone: (Boolean) -> Unit = {}) {
-        val value = mapOf(
-            "by" to uid,
-            "at" to ServerValue.TIMESTAMP,
-            "kind" to kind.key,
-            "spots" to spots.take(MAX_SPOTS).mapIndexed { i, spot ->
-                i.toString() to buildMap<String, Any> {
-                    put("name", spot.name.take(MAX_PLACE_NAME))
-                    spot.address?.let { put("address", it.take(MAX_ADDRESS)) }
-                    put("lat", spot.point.lat)
-                    put("lng", spot.point.lng)
-                    spot.rating?.let { put("rating", it.coerceIn(0.0, 5.0)) }
-                    spot.ratings?.let { put("ratings", it.coerceAtLeast(0)) }
-                }
-            }.toMap(),
-        )
-        session(code).child("meetup").setValue(value, DatabaseReference.CompletionListener { error, _ ->
-            if (error != null) Log.w(TAG, "Couldn't write meetup: ${error.code} ${error.message}")
-            onDone(error == null)
-        })
-    }
-
-    /** Votes for spot [spot] of the meetup posted at [forAt], or takes the vote back when [spot] is null. */
-    fun writeVote(code: String, uid: String, spot: Int?, forAt: Long) {
-        val value = spot?.let { mapOf("spot" to it, "for" to forAt) }
-        session(code).child("votes").child(uid).setValue(value).addOnFailureListener { Log.w(TAG, "Couldn't vote", it) }
-    }
-
     fun clearStop(code: String, uid: String) {
         session(code).child("stops").child(uid).removeValue().addOnFailureListener { Log.w(TAG, "Couldn't clear stop", it) }
     }
@@ -376,7 +329,7 @@ object LiveCloud {
         val done = if (isOwner) {
             session(code).removeValue()
         } else {
-            val mine = listOf("members", "plans", "stops", "arrivals", "status", "sos", "votes")
+            val mine = listOf("members", "plans", "stops", "arrivals", "status", "sos")
             session(code).updateChildren(mine.associate<String, String, Any?> { "$it/$uid" to null })
         }
         done.addOnFailureListener { Log.w(TAG, "Couldn't leave session", it) }
@@ -471,33 +424,7 @@ object LiveCloud {
             val lng = st.child("lng").getValue(Double::class.java) ?: return@mapNotNull null
             (st.key ?: return@mapNotNull null) to Sos(Point(lat, lng), st.child("at").getValue(Long::class.java) ?: 0L)
         }.toMap()
-        val meetupNode = snapshot.child("meetup")
-        val meetup = meetupNode.child("by").getValue(String::class.java)?.let { by ->
-            val spots = (0 until MAX_SPOTS).mapNotNull { i ->
-                val sp = meetupNode.child("spots").child(i.toString())
-                val lat = sp.child("lat").getValue(Double::class.java) ?: return@mapNotNull null
-                val lng = sp.child("lng").getValue(Double::class.java) ?: return@mapNotNull null
-                Spot(
-                    name = sp.child("name").getValue(String::class.java).orEmpty(),
-                    address = sp.child("address").getValue(String::class.java),
-                    point = Point(lat, lng),
-                    rating = sp.child("rating").getValue(Double::class.java),
-                    ratings = sp.child("ratings").getValue(Long::class.java)?.toInt(),
-                )
-            }
-            MeetupPost(
-                by = by,
-                at = meetupNode.child("at").getValue(Long::class.java) ?: 0L,
-                kind = SpotKind.of(meetupNode.child("kind").getValue(String::class.java)),
-                spots = spots,
-            )
-        }
-        val votes = snapshot.child("votes").children.mapNotNull { v ->
-            val spot = v.child("spot").getValue(Long::class.java)?.toInt() ?: return@mapNotNull null
-            val forAt = v.child("for").getValue(Long::class.java) ?: return@mapNotNull null
-            (v.key ?: return@mapNotNull null) to Vote(spot, forAt)
-        }.toMap()
         val maxGapM = snapshot.child("settings/maxGapM").getValue(Long::class.java)?.toInt()
-        return LiveSession(code, owner, mode, expiresAt, members, plans, stops, maxGapM, arrivals, statuses, sos, meetup, votes)
+        return LiveSession(code, owner, mode, expiresAt, members, plans, stops, maxGapM, arrivals, statuses, sos)
     }
 }

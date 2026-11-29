@@ -3,9 +3,11 @@ package io.github.amandhakar.pinpoint.ui
 import android.annotation.SuppressLint
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.gms.maps.model.Polyline
@@ -89,8 +91,11 @@ class PinpointMap(private val view: NavigationView) {
         applyStops()
     }
 
-    /** Meetup spots the group can vote on. */
+    /** Spots the meetup planner found. */
     fun setSpots(spots: List<MapMark>) = setLayer("spots", spots, BitmapDescriptorFactory.HUE_CYAN)
+
+    /** Where the friends in the meetup planner are coming from. */
+    fun setPlanPeople(people: List<MapMark>) = setLayer("planPeople", people, BitmapDescriptorFactory.HUE_AZURE)
 
     /** Where people sent an SOS from. */
     fun setSos(marks: List<MapMark>) = setLayer("sos", marks, BitmapDescriptorFactory.HUE_RED)
@@ -145,6 +150,19 @@ class PinpointMap(private val view: NavigationView) {
         map?.animateCamera(CameraUpdateFactory.newLatLngZoom(position, zoom))
     }
 
+    /** Fits all of [positions] on screen, inside the padding the cards leave. */
+    fun showAll(positions: List<LatLng>) {
+        val map = map ?: return
+        when (positions.size) {
+            0 -> return
+            1 -> moveTo(positions[0], 15f)
+            else -> {
+                val bounds = LatLngBounds.builder().apply { positions.forEach { include(it) } }.build()
+                runCatching { map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120)) }
+            }
+        }
+    }
+
     /**
      * Switches to the navigation UI, with the camera following the phone. Guidance only starts
      * after the screen checked for precise location, so the permission is there.
@@ -184,32 +202,28 @@ class PinpointMap(private val view: NavigationView) {
     private fun applyFriends() {
         val map = map ?: return
         val wanted = wantedFriends.associateBy { it.uid }
-        sync(friendMarkers, wanted.mapValues { (_, f) -> f.position to f.name }) { position, title ->
-            map.addMarker(
-                MarkerOptions()
-                    .position(position)
-                    .title(title)
-                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)),
-            )
+        // Each person keeps one colour for their marker, route and destination.
+        fun icon(uid: String) = BitmapDescriptorFactory.defaultMarker(FriendColors.hue(wanted[uid]?.color ?: 0))
+        sync(friendMarkers, wanted.mapValues { (_, f) -> f.position to f.name }, icon = ::icon) { uid, position, title ->
+            map.addMarker(MarkerOptions().position(position).title(title).icon(icon(uid)))
         }
         val places = wanted.mapNotNull { (uid, f) -> f.place?.let { uid to (it to f.placeName.orEmpty()) } }.toMap()
-        sync(placeMarkers, places) { position, title ->
-            map.addMarker(
-                MarkerOptions()
-                    .position(position)
-                    .title(title)
-                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)),
-            )
+        sync(placeMarkers, places, icon = ::icon) { uid, position, title ->
+            map.addMarker(MarkerOptions().position(position).title(title).icon(icon(uid)))
         }
-        val routes = wanted.filterValues { it.route.size >= 2 }.mapValues { it.value.route }
+        val routes = wanted.filterValues { it.route.size >= 2 }
         (routeLines.keys - routes.keys).forEach { routeLines.remove(it)?.remove() }
-        routes.forEach { (uid, points) ->
+        routes.forEach { (uid, friend) ->
+            val color = FriendColors.argb(friend.color) and 0x00FFFFFF or ROUTE_ALPHA
             val line = routeLines[uid]
             when {
                 line == null -> routeLines[uid] = map.addPolyline(
-                    PolylineOptions().addAll(points).color(FRIEND_ROUTE_COLOR).width(10f),
+                    PolylineOptions().addAll(friend.route).color(color).width(10f),
                 )
-                line.points != points -> line.points = points
+                else -> {
+                    if (line.points != friend.route) line.points = friend.route
+                    if (line.color != color) line.color = color
+                }
             }
         }
     }
@@ -218,17 +232,20 @@ class PinpointMap(private val view: NavigationView) {
     private fun sync(
         markers: MutableMap<String, Marker>,
         wanted: Map<String, Pair<LatLng, String>>,
-        add: (LatLng, String) -> Marker?,
+        icon: (String) -> BitmapDescriptor,
+        add: (String, LatLng, String) -> Marker?,
     ) {
         (markers.keys - wanted.keys).forEach { markers.remove(it)?.remove() }
         wanted.forEach { (uid, value) ->
             val (position, title) = value
             val marker = markers[uid]
             if (marker == null) {
-                add(position, title)?.let { markers[uid] = it }
+                add(uid, position, title)?.let { markers[uid] = it }
             } else {
                 marker.position = position
                 marker.title = title
+                // Colours follow the group's order, which shifts when someone leaves.
+                marker.setIcon(icon(uid))
             }
         }
     }
@@ -289,8 +306,8 @@ class PinpointMap(private val view: NavigationView) {
     }
 
     private companion object {
-        /** Violet, to match friends' destination markers and stand apart from your own blue route. */
-        const val FRIEND_ROUTE_COLOR = 0xCC7E57C2.toInt()
+        /** Friends' routes are a little see-through, so your own blue route stays on top. */
+        const val ROUTE_ALPHA = 0xCC shl 24
     }
 }
 
@@ -302,7 +319,32 @@ data class MapFriend(
     val place: LatLng? = null,
     val placeName: String? = null,
     val route: List<LatLng> = emptyList(),
+    /** Their colour, an index into [FriendColors]. */
+    val color: Int = 0,
 )
+
+/**
+ * One colour per person in a group, so their marker, route and destination go together. Each
+ * stands apart from your own blue route and from the stop, spot and SOS markers.
+ */
+object FriendColors {
+    private val colors = intArrayOf(
+        0xFF7E57C2.toInt(), // violet
+        0xFF00897B.toInt(), // teal
+        0xFFF57C00.toInt(), // orange
+        0xFFD81B60.toInt(), // pink
+        0xFF43A047.toInt(), // green
+        0xFF3949AB.toInt(), // indigo
+        0xFF7CB342.toInt(), // lime
+        0xFF8E24AA.toInt(), // purple
+    )
+    private val hues = floatArrayOf(262f, 174f, 30f, 340f, 123f, 231f, 88f, 291f)
+
+    fun argb(index: Int): Int = colors[Math.floorMod(index, colors.size)]
+
+    /** The same colour as a default marker's hue. */
+    fun hue(index: Int): Float = hues[Math.floorMod(index, hues.size)]
+}
 
 /** A stop as the map draws it. [title] says whose it is, [snippet] why and who is there. */
 data class MapStop(

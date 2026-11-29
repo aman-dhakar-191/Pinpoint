@@ -36,6 +36,12 @@ class Guide(
 
         /** The route changed: rerouted, or a new destination. */
         fun onRouteChanged()
+
+        /**
+         * Guidance an earlier screen started is still running, after Android rebuilt the screen.
+         * [destination] and [title] are where it goes, when the Navigation SDK says.
+         */
+        fun onGuidanceResumed(destination: LatLng?, title: String?)
     }
 
     private var navigator: Navigator? = null
@@ -64,6 +70,7 @@ class Guide(
                     followTurns(navigator)
                     navigator.startGuidance()
                     isGuiding = true
+                    running = true
                     listener.onGuidanceStarted()
                 } else {
                     Log.w(TAG, "No route: $status")
@@ -145,6 +152,41 @@ class Guide(
     /** Ends guidance and drops the destination. */
     fun stop(arrived: Boolean = false) = finishGuidance(arrived)
 
+    /**
+     * Picks up guidance that is still running from before Android rebuilt the screen, so the
+     * screen, the notification and what the group sees match what the Navigation SDK is doing.
+     * Without this, the old route stays on the map while the screen thinks nothing is running,
+     * and the group never gets the route.
+     */
+    fun resume() {
+        if (!running || isGuiding) return
+        withNavigator { navigator ->
+            if (isGuiding) return@withNavigator
+            if (!navigator.isGuidanceRunning) {
+                running = false
+                return@withNavigator
+            }
+            val destination = runCatching { navigator.currentRouteSegment?.destinationWaypoint }.getOrNull()
+            notification?.destination = destination?.title
+            followTurns(navigator)
+            isGuiding = true
+            listener.onGuidanceResumed(destination?.position, destination?.title)
+        }
+    }
+
+    /**
+     * Call when Android destroys the activity to rebuild it: guidance keeps running for the new
+     * one, so only this screen's listeners go.
+     */
+    fun detach() {
+        navigator?.let {
+            it.removeArrivalListener(arrivalListener)
+            it.removeRouteChangedListener(routeListener)
+        }
+        navigator = null
+        isGuiding = false
+    }
+
     /** Call when the activity is finishing for good. */
     fun release() {
         navigator?.let {
@@ -155,6 +197,7 @@ class Guide(
         }
         navigator = null
         isGuiding = false
+        running = false
     }
 
     private fun finishGuidance(arrived: Boolean) {
@@ -165,6 +208,7 @@ class Guide(
         }
         val wasGuiding = isGuiding
         isGuiding = false
+        running = false
         if (wasGuiding || arrived) listener.onGuidanceEnded(arrived)
     }
 
@@ -207,6 +251,9 @@ class Guide(
 
         // The SDK takes one notification provider per process, so it outlives the activity.
         @Volatile var shared: NavNotification? = null
+
+        // Guidance runs in the process, so it outlives an activity that Android rebuilds.
+        @Volatile var running = false
 
         @StringRes
         fun navigatorProblem(errorCode: Int): Int = when (errorCode) {

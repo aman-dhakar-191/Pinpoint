@@ -110,6 +110,7 @@ fun MapOverlay(
     hasMapsKey: Boolean,
     actions: MapActions,
     liveActions: LiveActions,
+    meetupActions: MeetupActions,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val message = state.message
@@ -139,6 +140,7 @@ fun MapOverlay(
                     },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
                 if (hasMapsKey) SearchBar(onClick = actions::openSearch)
                 if (hasMapsKey && state.savedPlaces.isNotEmpty() && state.live == null) {
                     SavedShortcuts(state.savedPlaces, actions::showSaved)
@@ -194,14 +196,26 @@ fun MapOverlay(
                     Spacer(Modifier.height(12.dp))
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                    if (state.liveAvailable && state.live == null) {
-                        ExtendedFloatingActionButton(
-                            onClick = liveActions::openLive,
-                            icon = { Icon(painterResource(R.drawable.ic_group), contentDescription = null) },
-                            text = { Text(stringResource(R.string.friends)) },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // Planning a meetup needs no live sharing, just everyone's starting point.
+                        if (hasMapsKey && state.live == null) {
+                            ExtendedFloatingActionButton(
+                                onClick = meetupActions::openMeetup,
+                                icon = { Icon(Icons.Filled.Place, contentDescription = null) },
+                                text = { Text(stringResource(R.string.meetup_open)) },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (state.liveAvailable && state.live == null) {
+                            ExtendedFloatingActionButton(
+                                onClick = liveActions::openLive,
+                                icon = { Icon(painterResource(R.drawable.ic_group), contentDescription = null) },
+                                text = { Text(stringResource(R.string.friends)) },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     FloatingActionButton(
@@ -235,6 +249,8 @@ fun MapOverlay(
     }
 
     LiveDialogs(state, liveActions)
+    if (state.meetupOpen) MeetupSheet(state, meetupActions)
+    if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
 }
 
 @Composable

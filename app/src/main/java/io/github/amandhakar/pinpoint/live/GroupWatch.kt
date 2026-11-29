@@ -26,8 +26,6 @@ sealed interface GroupEvent {
     /** Someone sent an SOS from [point]. */
     data class SosSent(val uid: String, val name: String, val point: Point) : GroupEvent
 
-    /** Someone found meetup spots for the group to vote on. */
-    data class MeetupSuggested(val uid: String, val name: String, val count: Int) : GroupEvent
 }
 
 /**
@@ -53,7 +51,6 @@ class GroupWatch(private val me: String) {
     private val batteryKnown = mutableSetOf<String>()
     private val lowBattery = mutableSetOf<String>()
     private val seenSos = mutableMapOf<String, Long>()
-    private var seenMeetupAt: Long? = null
 
     fun update(session: LiveSession, now: Long): List<GroupEvent> {
         val events = mutableListOf<GroupEvent>()
@@ -165,14 +162,6 @@ class GroupWatch(private val me: String) {
         }
         seenSos.keys.retainAll(session.sos.keys)
 
-        // Meetup spots someone else found.
-        val meetup = session.meetup
-        if (meetup?.at != seenMeetupAt) {
-            if (seeded && meetup != null && meetup.by != me && meetup.spots.isNotEmpty()) {
-                events += GroupEvent.MeetupSuggested(meetup.by, nameOf(meetup.by), meetup.spots.size)
-            }
-            seenMeetupAt = meetup?.at
-        }
 
         seeded = true
         return events
