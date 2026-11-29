@@ -48,7 +48,9 @@ also draws the map.
   is coming from (search, a saved place, the dropped pin, or a long-press on the map), pick a
   café, restaurant, mall or park, and Pinpoint shows the best three near the middle: picked so
   nobody has much further to go than the others, with well-rated places winning close calls,
-  and each person's distance as the crow flies. **Go** navigates there, **Share** sends it.
+  and each person's distance as the crow flies. **Show** draws each person's road route to that
+  spot in their own colour, with their travel time in the card's travel mode. **Go** navigates
+  there, **Share** sends it.
 - **Saved places** also show as chips under the search bar: a tap shows the place, Start goes.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
@@ -94,6 +96,11 @@ search finds fewer than three places). It asks for
 ratings, which Google bills as Nearby Search Enterprise, with fewer free requests a month than
 search (1,000 as of November 2026). Without Places on the key, meetup spots say so and the rest
 of the app works as before.
+
+Meetup routes use the **Routes API** (Compute Routes): one request per person, only when you tap
+**Show** on a spot or change the travel mode on its card, without traffic, and answers are kept
+while the app is open. Enable the Routes API in the Cloud project and add it to the key's API
+restrictions. Without it, the card says so and everything else works.
 
 4. Use it:
    - **Releases:** add it to this repo as the secret `MAPS_API_KEY`

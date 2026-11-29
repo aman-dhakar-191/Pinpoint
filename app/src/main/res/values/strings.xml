@@ -327,6 +327,11 @@
     <string name="meetup_share_with">Share the meetup spot</string>
     <string name="meetup_need_people">Add at least two people to find a fair spot.</string>
     <string name="meetup_none">No spots found near the middle. Try another kind.</string>
+    <string name="meetup_routes_loading">Getting everyone\'s route…</string>
+    <string name="meetup_route_time">%1$s · %2$s</string>
+    <string name="meetup_no_route">No route</string>
+    <string name="meetup_routes_off">Turn on the Routes API for your Maps key to see everyone\'s route</string>
+    <string name="meetup_routes_failed">Couldn\'t get the routes. Check your connection and tap Show again.</string>
     <string name="meetup_clear">Start over</string>
     <string name="meetup_kind_cafe">Cafe</string>
     <string name="meetup_kind_food">Food</string>

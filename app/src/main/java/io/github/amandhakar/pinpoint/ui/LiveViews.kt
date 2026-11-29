@@ -470,7 +470,7 @@ private fun gapText(meters: Int): String =
 
 /** "8 min" or "1 h 5 min". */
 @Composable
-private fun durationText(ms: Long): String {
+internal fun durationText(ms: Long): String {
     val minutes = ((ms + 59_999) / 60_000).toInt().coerceAtLeast(1)
     return if (minutes < 60) stringResource(R.string.duration_min, minutes)
     else stringResource(R.string.duration_h_min, minutes / 60, minutes % 60)

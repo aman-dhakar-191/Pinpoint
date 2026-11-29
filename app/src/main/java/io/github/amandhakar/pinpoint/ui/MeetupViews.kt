@@ -1,6 +1,8 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -43,6 +45,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -263,3 +268,59 @@ fun MeetupPickBanner(pick: MeetupPick, actions: MeetupActions) {
         }
     }
 }
+
+/**
+ * Each person's road time and distance to the meetup spot on the pin card, beside the same colour
+ * as their route on the map.
+ */
+@Composable
+internal fun MeetupRouteList(state: PinpointState) {
+    if (state.meetupRouteSpot == null) return
+    Column(
+        Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val problem = state.meetupRoutesProblem
+        when {
+            state.meetupRoutesBusy -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.meetup_routes_loading), style = MaterialTheme.typography.bodySmall)
+            }
+            problem != null -> Text(
+                stringResource(problem),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            else -> state.meetupRoutes.forEach { route ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val dot = route.color?.let { Color(FriendColors.argb(it)) } ?: YourRouteColor
+                    Box(Modifier.size(10.dp).background(dot, CircleShape))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        route.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    val seconds = route.seconds
+                    val meters = route.meters
+                    Text(
+                        if (seconds != null && meters != null) {
+                            stringResource(R.string.meetup_route_time, durationText(seconds * 1000), shortDistance(meters.toDouble()))
+                        } else {
+                            stringResource(R.string.meetup_no_route)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Your own route's colour, Google's blue like your dot. */
+private val YourRouteColor = Color(0xFF1A73E8)

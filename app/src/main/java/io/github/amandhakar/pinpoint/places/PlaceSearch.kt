@@ -10,6 +10,9 @@ import android.os.Looper
 import android.util.Log
 import io.github.amandhakar.pinpoint.BuildConfig
 import io.github.amandhakar.pinpoint.live.Meetup
+import io.github.amandhakar.pinpoint.live.MeetupRoutes
+import io.github.amandhakar.pinpoint.live.PlanRoute
+import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.live.Point
 import io.github.amandhakar.pinpoint.live.Spot
 import io.github.amandhakar.pinpoint.live.SpotKind
@@ -103,6 +106,41 @@ class PlaceSearch(private val context: Context) {
                 null
             }
             main.post { onResult(spots, off) }
+        }
+    }
+
+    /**
+     * Each of [from]'s road route to [to], one Routes API request each. [onResult] gets a route
+     * per start (null where there's none), or null if the requests failed, and whether the key
+     * isn't allowed to use the Routes API.
+     */
+    fun routes(from: List<Point>, to: Point, mode: TravelMode, onResult: (routes: List<PlanRoute?>?, routesOff: Boolean) -> Unit) {
+        if (BuildConfig.MAPS_API_KEY.isEmpty()) {
+            onResult(null, true)
+            return
+        }
+        executor.execute {
+            var off = false
+            var failed = 0
+            val routes = try {
+                from.map { start ->
+                    try {
+                        MeetupRoutes.parse(request("POST", MeetupRoutes.URL, MeetupRoutes.body(start, to, mode), fieldMask = MeetupRoutes.FIELDS))
+                    } catch (e: PlacesUnavailable) {
+                        throw e
+                    } catch (e: Exception) {
+                        // One person with no road route (an island, say) shouldn't hide the others'.
+                        Log.w(TAG, "A route failed", e)
+                        failed++
+                        null
+                    }
+                }.takeUnless { failed == from.size }
+            } catch (e: PlacesUnavailable) {
+                Log.w(TAG, "Routes unavailable: ${e.message}")
+                off = true
+                null
+            }
+            main.post { onResult(routes, off) }
         }
     }
 
