@@ -150,6 +150,12 @@ data class MeetupPerson(val id: Long, val name: String, val placeName: String?, 
 /** Choosing where a friend is coming from: by search, or by long-pressing the map. */
 data class MeetupPick(val name: String, val onMap: Boolean)
 
+/**
+ * One person's way to the meetup spot on the card. [color] is an index into FriendColors, or
+ * null for you. [seconds] and [meters] are null when there's no route for them.
+ */
+data class MeetupRoute(val name: String, val color: Int?, val seconds: Long?, val meters: Int?)
+
 /** Which live-location dialog is open. */
 sealed interface LiveDialog {
     /** Start sharing with a friend. */
@@ -216,6 +222,11 @@ class PinpointState {
     var meetupSpots by mutableStateOf<List<SpotUi>>(emptyList())
     var meetupBusy by mutableStateOf(false)
     var meetupProblem by mutableStateOf<Int?>(null)
+    /** The spot whose routes the pin card shows, or null. */
+    var meetupRouteSpot by mutableStateOf<Point?>(null)
+    var meetupRoutes by mutableStateOf<List<MeetupRoute>>(emptyList())
+    var meetupRoutesBusy by mutableStateOf(false)
+    var meetupRoutesProblem by mutableStateOf<Int?>(null)
     var savedName by mutableStateOf("")
     /** Following your friend or meeting halfway, rather than navigating to a pin. */
     var liveGoal by mutableStateOf<LiveGoal?>(null)

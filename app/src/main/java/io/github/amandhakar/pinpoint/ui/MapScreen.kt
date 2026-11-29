@@ -386,6 +386,7 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                    MeetupRouteList(state)
                 }
                 IconButton(onClick = actions::clearPin, enabled = !routing) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_pin))

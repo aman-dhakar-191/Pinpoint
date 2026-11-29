@@ -36,6 +36,7 @@ import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.LiveMode
 import io.github.amandhakar.pinpoint.live.LiveSession
 import io.github.amandhakar.pinpoint.live.Meetup
+import io.github.amandhakar.pinpoint.live.PlanRoute
 import io.github.amandhakar.pinpoint.live.Spot
 import io.github.amandhakar.pinpoint.live.SpotKind
 import io.github.amandhakar.pinpoint.live.LiveShareService
@@ -68,6 +69,9 @@ import io.github.amandhakar.pinpoint.ui.LiveUi
 import io.github.amandhakar.pinpoint.ui.MapActions
 import io.github.amandhakar.pinpoint.ui.MapFriend
 import io.github.amandhakar.pinpoint.ui.MapMark
+import io.github.amandhakar.pinpoint.ui.MapRoute
+import io.github.amandhakar.pinpoint.ui.FriendColors
+import io.github.amandhakar.pinpoint.ui.MeetupRoute
 import io.github.amandhakar.pinpoint.ui.MapStop
 import io.github.amandhakar.pinpoint.ui.MeetupActions
 import io.github.amandhakar.pinpoint.ui.MeetupPerson
@@ -254,6 +258,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     private fun dropPin(position: LatLng, name: String?, address: String? = null) {
         if (state.phase != NavPhase.IDLE) return
+        // A new pin somewhere else isn't the meetup spot any more.
+        if (state.meetupRouteSpot?.toLatLng() != position) clearMeetupRoutes()
         state.pin = position
         state.pinName = name
         state.pinAddress = address
@@ -280,6 +286,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun clearPin() {
         if (state.phase == NavPhase.ROUTING) return
+        clearMeetupRoutes()
         state.pin = null
         state.pinName = null
         state.pinAddress = null
@@ -425,6 +432,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.travelMode = mode
         guide.travelMode = mode
         prefs.edit().putString(KEY_TRAVEL_MODE, mode.key).apply()
+        if (state.meetupRouteSpot != null) loadMeetupRoutes()
     }
 
     override fun clearRecentPlaces() {
@@ -483,6 +491,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onGuidanceStarted() {
         state.phase = NavPhase.GUIDING
+        clearMeetupRoutes()
         publishPlan(force = true)
         map.setPin(null) // The Navigation SDK draws its own destination marker.
         map.setMeetPoint(null)
@@ -1033,6 +1042,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     // --- Meetup planner: friends' places, no live sharing ---------------------------------------
 
     private var nextMeetupId = 1L
+    /** Routes already fetched, by spot, travel mode and everyone's start. */
+    private val routeCache = mutableMapOf<String, List<PlanRoute?>>()
 
     override fun openMeetup() {
         if (state.phase != NavPhase.IDLE) return
@@ -1047,6 +1058,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun meetupIncludeMe(include: Boolean) {
         state.meetupIncludeMe = include
         state.meetupSpots = emptyList()
+        clearMeetupRoutes()
         showMeetupPeople()
     }
 
@@ -1090,6 +1102,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     private fun addMeetupPerson(name: String, placeName: String?, point: Point) {
         state.meetupPick = null
+        clearMeetupRoutes()
         state.meetupPeople = state.meetupPeople + MeetupPerson(nextMeetupId++, name, placeName, point)
         state.meetupSpots = emptyList()
         state.meetupProblem = null
@@ -1108,10 +1121,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun removeMeetupPerson(id: Long) {
         state.meetupPeople = state.meetupPeople.filter { it.id != id }
         state.meetupSpots = emptyList()
+        clearMeetupRoutes()
         showMeetupPeople()
     }
 
     override fun clearMeetup() {
+        clearMeetupRoutes()
         state.meetupPeople = emptyList()
         state.meetupSpots = emptyList()
         state.meetupProblem = null
@@ -1125,7 +1140,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     private fun showMeetupPeople() {
         map.setPlanPeople(
-            state.meetupPeople.map { MapMark("plan${it.id}", it.point.toLatLng(), it.name, it.placeName) },
+            state.meetupPeople.mapIndexed { i, person ->
+                MapMark("plan${person.id}", person.point.toLatLng(), person.name, person.placeName, hue = FriendColors.hue(i))
+            },
         )
         map.setSpots(
             state.meetupSpots.map { spot ->
@@ -1179,18 +1196,82 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
     }
 
-    override fun showMeetupSpot(index: Int) {
+    override fun showMeetupSpot(index: Int) = showSpot(index, withRoutes = true)
+
+    override fun goToMeetupSpot(index: Int) {
+        showSpot(index, withRoutes = false)
+        if (state.pin != null) startNavigation()
+    }
+
+    private fun showSpot(index: Int, withRoutes: Boolean) {
         val spot = state.meetupSpots.getOrNull(index) ?: return
         if (state.phase != NavPhase.IDLE) return
         state.meetupOpen = false
         val position = spot.point.toLatLng()
         dropPin(position, spot.name, spot.address)
-        map.moveTo(position, MY_LOCATION_ZOOM)
+        if (!withRoutes) {
+            map.moveTo(position, MY_LOCATION_ZOOM)
+            return
+        }
+        state.meetupRouteSpot = spot.point
+        map.showAll((meetupStarts().map { it.second } + spot.point).map { it.toLatLng() })
+        loadMeetupRoutes()
     }
 
-    override fun goToMeetupSpot(index: Int) {
-        showMeetupSpot(index)
-        if (state.pin != null) startNavigation()
+    /** Everyone in the plan with their colour (null for you), you first when you're in. */
+    private fun meetupRouteStarts(): List<Triple<String, Int?, Point>> =
+        listOfNotNull(myPoint()?.takeIf { state.meetupIncludeMe }?.let { Triple(getString(R.string.you), null, it) }) +
+            state.meetupPeople.mapIndexed { i, person -> Triple(person.name, i, person.point) }
+
+    /**
+     * Each person's road route to the spot on the card, in the travel mode the card shows. Only
+     * that spot is asked about, and answers are kept, so looking again costs nothing.
+     */
+    private fun loadMeetupRoutes() {
+        val spot = state.meetupRouteSpot ?: return
+        val starts = meetupRouteStarts()
+        val mode = state.travelMode
+        val key = "${spot.lat},${spot.lng}|${mode.key}|" + starts.joinToString(";") { "${it.third.lat},${it.third.lng}" }
+        val show = { routes: List<PlanRoute?> ->
+            state.meetupRoutesBusy = false
+            state.meetupRoutesProblem = null
+            state.meetupRoutes = starts.mapIndexed { i, (name, color, _) ->
+                val route = routes.getOrNull(i)
+                MeetupRoute(name, color, route?.seconds, route?.meters)
+            }
+            map.setPlanRoutes(
+                starts.mapIndexedNotNull { i, (_, color, _) ->
+                    val route = routes.getOrNull(i) ?: return@mapIndexedNotNull null
+                    MapRoute("plan$i", route.points.map { it.toLatLng() }, color?.let(FriendColors::argb) ?: YOUR_ROUTE_COLOR)
+                },
+            )
+            val points = routes.filterNotNull().flatMap { it.points } + spot
+            map.showAll(points.map { it.toLatLng() })
+        }
+        routeCache[key]?.let { return show(it) }
+        state.meetupRoutes = emptyList()
+        state.meetupRoutesProblem = null
+        state.meetupRoutesBusy = true
+        map.setPlanRoutes(emptyList())
+        search.routes(starts.map { it.third }, spot, mode) { routes, off ->
+            // The card moved on (another spot, another mode, or closed) while this was out.
+            if (state.meetupRouteSpot != spot || state.travelMode != mode) return@routes
+            if (routes == null) {
+                state.meetupRoutesBusy = false
+                state.meetupRoutesProblem = if (off) R.string.meetup_routes_off else R.string.meetup_routes_failed
+                return@routes
+            }
+            routeCache[key] = routes
+            show(routes)
+        }
+    }
+
+    private fun clearMeetupRoutes() {
+        state.meetupRouteSpot = null
+        state.meetupRoutes = emptyList()
+        state.meetupRoutesBusy = false
+        state.meetupRoutesProblem = null
+        map.setPlanRoutes(emptyList())
     }
 
     override fun shareMeetupSpot(index: Int) {
@@ -1380,6 +1461,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val KEY_TRAVEL_MODE = "travel_mode"
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val MY_LOCATION_ZOOM = 16f
+        /** Your own route to a meetup spot: Google's blue, like your dot. */
+        val YOUR_ROUTE_COLOR = 0xFF1A73E8.toInt()
         const val SEARCH_DELAY_MS = 350L
 
         /** Closer than this to the friend you follow, or the middle, counts as having met. */

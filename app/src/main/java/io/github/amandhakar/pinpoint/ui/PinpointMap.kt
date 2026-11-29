@@ -34,6 +34,8 @@ class PinpointMap(private val view: NavigationView) {
     private var wantedStops: List<MapStop> = emptyList()
     private val layers = mutableMapOf<String, MutableMap<String, Marker>>()
     private val wantedLayers = mutableMapOf<String, Pair<List<MapMark>, Float>>()
+    private val planLines = mutableMapOf<String, Polyline>()
+    private var wantedPlanRoutes: List<MapRoute> = emptyList()
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
     private var padding = IntArray(4)
@@ -64,6 +66,7 @@ class PinpointMap(private val view: NavigationView) {
             applyStops()
             wantedLayers.keys.forEach(::applyLayer)
             applyMeetPoint()
+            applyPlanRoutes()
         }
     }
 
@@ -97,6 +100,28 @@ class PinpointMap(private val view: NavigationView) {
     /** Where the friends in the meetup planner are coming from. */
     fun setPlanPeople(people: List<MapMark>) = setLayer("planPeople", people, BitmapDescriptorFactory.HUE_AZURE)
 
+    /** Each meetup planner person's route to the spot being shown. */
+    fun setPlanRoutes(routes: List<MapRoute>) {
+        wantedPlanRoutes = routes
+        applyPlanRoutes()
+    }
+
+    private fun applyPlanRoutes() {
+        val map = map ?: return
+        val wanted = wantedPlanRoutes.filter { it.points.size >= 2 }.associateBy { it.id }
+        (planLines.keys - wanted.keys).forEach { planLines.remove(it)?.remove() }
+        wanted.forEach { (id, route) ->
+            val color = route.color and 0x00FFFFFF or ROUTE_ALPHA
+            val line = planLines[id]
+            if (line == null) {
+                planLines[id] = map.addPolyline(PolylineOptions().addAll(route.points).color(color).width(10f))
+            } else {
+                if (line.points != route.points) line.points = route.points
+                if (line.color != color) line.color = color
+            }
+        }
+    }
+
     /** Where people sent an SOS from. */
     fun setSos(marks: List<MapMark>) = setLayer("sos", marks, BitmapDescriptorFactory.HUE_RED)
 
@@ -119,12 +144,14 @@ class PinpointMap(private val view: NavigationView) {
                         .position(mark.position)
                         .title(mark.title)
                         .snippet(mark.snippet)
-                        .icon(BitmapDescriptorFactory.defaultMarker(hue)),
+                        .icon(BitmapDescriptorFactory.defaultMarker(mark.hue ?: hue)),
                 )?.let { markers[id] = it }
             } else {
                 marker.position = mark.position
                 marker.title = mark.title
                 marker.snippet = mark.snippet
+                // A mark's own colour follows its person, whose place in the list can shift.
+                mark.hue?.let { marker.setIcon(BitmapDescriptorFactory.defaultMarker(it)) }
             }
         }
     }
@@ -355,5 +382,14 @@ data class MapStop(
     val byLeader: Boolean,
 )
 
-/** A plain marker: a meetup spot or an SOS. */
-data class MapMark(val id: String, val position: LatLng, val title: String, val snippet: String? = null)
+/** A plain marker: a meetup spot or an SOS. [hue] overrides its layer's colour. */
+data class MapMark(
+    val id: String,
+    val position: LatLng,
+    val title: String,
+    val snippet: String? = null,
+    val hue: Float? = null,
+)
+
+/** A line on the map in [color] (ARGB), like a planner friend's route to a spot. */
+data class MapRoute(val id: String, val points: List<LatLng>, val color: Int)
