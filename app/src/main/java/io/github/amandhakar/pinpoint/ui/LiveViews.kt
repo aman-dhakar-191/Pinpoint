@@ -80,6 +80,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.selection.toggleable
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.QrImage
@@ -768,7 +769,7 @@ private fun SpotCard(spot: SpotUi, live: LiveUi, actions: LiveActions) {
             }
             spot.address?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Text(
-                spot.distances.joinToString(" · ") { (name, m) -> "$name ${distanceText(m).substringBefore(" away")}" },
+                spot.distances.joinToString(" · ") { (name, m) -> "$name ${shortDistance(m)}" },
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
@@ -796,6 +797,11 @@ private fun SpotCard(spot: SpotUi, live: LiveUi, actions: LiveActions) {
         }
     }
 }
+
+/** A distance without "away", such as "850 m" or "2.3 km", for the meetup list. */
+private fun shortDistance(meters: Double): String =
+    if (meters < 1000) "${((meters / 10).roundToInt() * 10).coerceAtLeast(10)} m"
+    else String.format("%.1f km", meters / 1000)
 
 /** A radio button with its label, the whole row tappable. */
 @Composable
