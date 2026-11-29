@@ -48,6 +48,9 @@
             "goal": {
               ".validate": "newData.val() === 'follow' || newData.val() === 'meet' || newData.val() === 'place'"
             },
+            "target": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128"
+            },
             "placeName": {
               ".validate": "newData.isString() && newData.val().length <= 80"
             },
@@ -60,12 +63,51 @@
             "route": {
               ".validate": "newData.isString() && newData.val().length <= 8000"
             },
+            "etaAt": {
+              ".validate": "newData.isNumber() && newData.val() > now - 60000 && newData.val() < now + 172800000"
+            },
+            "remainingM": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 20000000"
+            },
             "updatedAt": {
               ".validate": "newData.val() === now"
             },
             "$other": {
               ".validate": false
             }
+          }
+        },
+        "stops": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt'])",
+            "lat": {
+              ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+            },
+            "lng": {
+              ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+            },
+            "placeName": {
+              ".validate": "newData.isString() && newData.val().length <= 80"
+            },
+            "reason": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "updatedAt": {
+              ".validate": "newData.val() === now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "settings": {
+          ".write": "auth != null && root.child('sessions').child($code).child('meta/owner').val() === auth.uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
+          "maxGapM": {
+            ".validate": "newData.isNumber() && newData.val() >= 100 && newData.val() <= 100000"
+          },
+          "$other": {
+            ".validate": false
           }
         }
       }

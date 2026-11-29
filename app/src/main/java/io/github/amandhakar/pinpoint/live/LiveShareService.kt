@@ -27,6 +27,7 @@ import androidx.core.location.LocationRequestCompat
 import io.github.amandhakar.pinpoint.MainActivity
 import io.github.amandhakar.pinpoint.R
 import java.util.Date
+import kotlin.math.roundToInt
 
 /**
  * Sends this phone's location to the live session while you share it. Runs as a foreground
@@ -42,6 +43,8 @@ class LiveShareService : Service() {
     private var uid: String? = null
     private var listener: LocationListenerCompat? = null
     private var lastWriteAt = 0L
+    private var unwatch: (() -> Unit)? = null
+    private var groupWatch: GroupWatch? = null
     private val expire = Runnable { finish(notify = true) }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,6 +76,7 @@ class LiveShareService : Service() {
             } else {
                 uid = id
                 startUpdates(live, id)
+                watchGroup(live, id)
             }
         }
         return START_NOT_STICKY
@@ -168,6 +172,85 @@ class LiveShareService : Service() {
         }
     }
 
+    /**
+     * Watches the group while you share, so stops, arrivals at the leader's stop and drifting past
+     * the gap are told as notifications even with Pinpoint in the background. The app on screen
+     * watches the same session, and Firebase sends it once for both.
+     */
+    private fun watchGroup(live: ActiveLive, id: String) {
+        unwatch?.invoke()
+        val watch = GroupWatch(id)
+        groupWatch = watch
+        unwatch = LiveCloud.watch(live.code, onChange = { session ->
+            if (session != null && groupWatch === watch) watch.update(session, System.currentTimeMillis()).forEach(::tell)
+        }, onDenied = {})
+    }
+
+    private fun tell(event: GroupEvent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(GROUP_CHANNEL, getString(R.string.group_channel), NotificationManager.IMPORTANCE_HIGH),
+        )
+        val (tag, title, body) = when (event) {
+            is GroupEvent.StopAdded -> Triple(
+                "stop:${event.uid}",
+                getString(if (event.byLeader) R.string.group_leader_stop_title else R.string.group_stop_title, event.name),
+                listOfNotNull(event.reason, event.placeName).joinToString(" · ").ifEmpty { getString(R.string.group_stop_body) },
+            )
+            is GroupEvent.ReachedStop -> Triple(
+                "reached",
+                getString(R.string.group_reached_title, event.name, event.leaderName),
+                resources.getQuantityString(R.plurals.group_reached_body, event.reached, event.reached, event.total),
+            )
+            is GroupEvent.YouDrifted -> Triple(
+                "gap:me",
+                getString(R.string.group_you_drifted_title, distance(event.distanceM), event.leaderName),
+                getString(R.string.group_gap_body, gapText(event.maxGapM)),
+            )
+            is GroupEvent.MemberDrifted -> Triple(
+                "gap:${event.uid}",
+                getString(R.string.group_member_drifted_title, event.name, distance(event.distanceM)),
+                getString(R.string.group_gap_body, gapText(event.maxGapM)),
+            )
+        }
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, GROUP_CHANNEL)
+            .setSmallIcon(R.drawable.ic_group)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        try {
+            manager.notify(tag, GROUP_NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Couldn't notify", e)
+        }
+    }
+
+    private fun distance(meters: Double): String =
+        if (meters < 1000) getString(R.string.distance_m, ((meters / 10).roundToInt() * 10).coerceAtLeast(10))
+        else getString(R.string.distance_km, String.format("%.1f", meters / 1000))
+
+    private fun gapText(meters: Int): String =
+        if (meters < 1000) getString(R.string.gap_m, meters)
+        else getString(R.string.gap_km, if (meters % 1000 == 0) "${meters / 1000}" else String.format("%.1f", meters / 1000.0))
+
+    private fun stopWatching() {
+        unwatch?.invoke()
+        unwatch = null
+        groupWatch = null
+    }
+
     private fun pickProvider(manager: LocationManager, fine: Boolean): String? {
         val enabled = manager.getProviders(true)
         val preferred = buildList {
@@ -197,6 +280,7 @@ class LiveShareService : Service() {
 
     private fun stopEverything() {
         stopUpdates()
+        stopWatching()
         handler.removeCallbacks(expire)
         active = null
         uid = null
@@ -206,6 +290,7 @@ class LiveShareService : Service() {
 
     override fun onDestroy() {
         stopUpdates()
+        stopWatching()
         handler.removeCallbacks(expire)
         if (instance === this) instance = null
         super.onDestroy()
@@ -215,6 +300,10 @@ class LiveShareService : Service() {
         private const val TAG = "PinpointLive"
         private const val CHANNEL = "live_location"
         private const val NOTIFICATION_ID = 7
+        private const val GROUP_CHANNEL = "group_alerts"
+
+        /** Group alerts share one id and differ by tag, so each person's alert replaces the last. */
+        private const val GROUP_NOTIFICATION_ID = 8
         private const val ACTION_STOP = "io.github.amandhakar.pinpoint.STOP_SHARING"
         private const val UPDATE_INTERVAL_MS = 10_000L
         private const val MIN_WRITE_GAP_MS = 5_000L

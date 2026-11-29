@@ -19,11 +19,15 @@ object ShareCode {
     /** Cleans up what someone typed or pasted: case, spaces, dashes, a whole share link. */
     fun normalize(input: String): String? {
         val cleaned = input.uppercase().filter { it.isLetterOrDigit() }
-        // Only the code part of a pasted pinpoint://join/CODE link.
+        // Only the code part of a pasted share link: pinpoint://join/CODE or .../Pinpoint/join/#CODE.
         val code = cleaned.substringAfter("PINPOINTJOIN")
         if (code.length != LENGTH) return null
         return code.takeIf { c -> c.all { it in ALPHABET } }
     }
+
+    /** The tappable link a friend gets, also what the QR code holds. The code stays in the fragment,
+     *  so it never reaches the web server. The page opens Pinpoint with it. */
+    fun link(code: String): String = "https://aman-dhakar-191.github.io/Pinpoint/join/#$code"
 
     /** ABCDE-FGHJK, easier to read. */
     fun pretty(code: String): String = if (code.length == LENGTH) code.take(5) + "-" + code.drop(5) else code

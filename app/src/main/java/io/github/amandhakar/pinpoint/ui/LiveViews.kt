@@ -1,6 +1,14 @@
 package io.github.amandhakar.pinpoint.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,10 +30,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -36,6 +49,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,7 +63,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
+import io.github.amandhakar.pinpoint.live.GroupWatch
 import io.github.amandhakar.pinpoint.live.LiveGoal
+import io.github.amandhakar.pinpoint.live.QrImage
 import io.github.amandhakar.pinpoint.live.ShareCode
 import java.util.Date
 
@@ -56,14 +74,34 @@ interface LiveActions {
     fun openLive()
     fun chooseLive(dialog: LiveDialog)
     fun closeLiveDialog()
-    fun startSharing(minutes: Int, name: String)
+    fun startSharing(minutes: Int, name: String, showQr: Boolean)
     fun join(code: String, name: String)
     fun shareCode()
-    fun followFriend()
+
+    /** Shows your code as a QR code, for a friend who is with you. */
+    fun showQr()
+
+    /** Opens the scanner for a friend's QR code, then the Join box with their code. */
+    fun scanQr()
+    /** Navigates to someone in the group, following them as they move. */
+    fun followFriend(uid: String)
+
+    /** Navigates to the middle of the group. */
     fun meetHalfway()
 
-    /** Drops a pin where your friend is heading, so you can navigate there too. */
-    fun goToFriendPlace()
+    /** Drops a pin where someone is heading, so you can navigate there too. */
+    fun goToFriendPlace(uid: String)
+
+    /** Puts up your stop for the group, where you are or at the pin, with an optional reason. */
+    fun addStop(reason: String?, atPin: Boolean)
+
+    fun clearStop()
+
+    /** Drops a pin on someone's stop, so you can see it or navigate there. */
+    fun goToStop(uid: String)
+
+    /** The leader sets how far anyone may drift, or no limit. */
+    fun setMaxGap(meters: Int?)
     fun stopLive()
 }
 
@@ -75,12 +113,12 @@ private fun clockTime(ms: Long): String {
     return remember(ms) { DateFormat.getTimeFormat(context).format(Date(ms)) }
 }
 
-/** The card at the top while you're sharing with a friend. */
+/** The card at the top while you're sharing with a group. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveCard(live: LiveUi, actions: LiveActions) {
     val until = clockTime(live.expiresAt)
-    val friend = live.friendName
+    val friends = live.friends
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -90,76 +128,237 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    if (live.friendHere && friend != null) stringResource(R.string.live_with, friend)
-                    else stringResource(R.string.live_waiting_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            if (live.friendHere && friend != null) {
-                val doing = when (live.friendGoal) {
-                    LiveGoal.FOLLOW -> stringResource(R.string.live_friend_following, friend)
-                    LiveGoal.MEET -> stringResource(R.string.live_friend_meeting, friend)
-                    LiveGoal.PLACE -> live.friendPlaceName?.let { stringResource(R.string.live_friend_heading, friend, it) }
-                        ?: stringResource(R.string.live_friend_heading_somewhere, friend)
-                    null -> null
-                }
-                // Announced when it changes, such as your friend starting to follow you.
-                doing?.let {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        when (friends.size) {
+                            0 -> stringResource(R.string.live_waiting_title)
+                            1 -> stringResource(R.string.live_with, friends[0].name)
+                            else -> pluralStringResource(R.plurals.live_with_group, friends.size - 1, friends[0].name, friends.size - 1)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        stringResource(R.string.live_until, until),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val updated = live.friendUpdatedAt?.let { clockTime(it) }
-                Text(
-                    if (updated != null) stringResource(R.string.live_until_updated, until, updated)
-                    else stringResource(R.string.live_until, until),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(onClick = actions::followFriend) {
-                        Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.live_follow))
-                    }
-                    OutlinedButton(onClick = actions::meetHalfway) { Text(stringResource(R.string.live_meet_halfway)) }
-                    if (live.friendPlace != null) {
-                        OutlinedButton(onClick = actions::goToFriendPlace) { Text(stringResource(R.string.live_go_there)) }
-                    }
-                }
-            } else {
-                Text(
-                    stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code), until),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = actions::stopLive) {
-                    Text(stringResource(if (live.isOwner) R.string.live_stop else R.string.live_leave))
-                }
-                Spacer(Modifier.weight(1f))
-                if (live.isOwner) {
-                    if (live.friendHere) {
-                        TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
-                    } else {
-                        Button(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
+            live.stops.forEach { StopRow(it, live, actions) }
+            if (friends.isEmpty()) {
+                Text(
+                    stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            } else {
+                // Each person gets a row; a big group scrolls inside the card.
+                Column(
+                    Modifier
+                        .padding(top = 8.dp)
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    friends.forEachIndexed { index, friend ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        FriendRow(friend, live, actions)
                     }
+                }
+                OutlinedButton(
+                    onClick = actions::meetHalfway,
+                    enabled = live.following == null,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                ) {
+                    Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
+                }
+            }
+            FlowRow(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (live.myStop == null) {
+                    TextButton(onClick = { actions.chooseLive(LiveDialog.AddStop) }) { Text(stringResource(R.string.live_add_stop)) }
+                } else {
+                    TextButton(onClick = actions::clearStop) { Text(stringResource(R.string.live_remove_stop)) }
+                }
+                if (live.isOwner && friends.isNotEmpty()) {
+                    TextButton(onClick = { actions.chooseLive(LiveDialog.Gap) }) {
+                        Text(stringResource(R.string.live_gap_button, live.maxGapM?.let { gapText(it) } ?: stringResource(R.string.gap_off)))
+                    }
+                }
+                TextButton(onClick = actions::stopLive) {
+                    Text(
+                        stringResource(
+                            when {
+                                !live.isOwner -> R.string.live_leave
+                                friends.isEmpty() -> R.string.live_stop
+                                else -> R.string.live_end_for_all
+                            },
+                        ),
+                    )
+                }
+                // Anyone in the group can bring in someone else.
+                if (friends.isEmpty()) {
+                    OutlinedButton(onClick = actions::showQr) {
+                        Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.show_qr))
+                    }
+                    Button(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
+                } else {
+                    TextButton(onClick = actions::showQr) { Text(stringResource(R.string.show_qr)) }
+                    TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_invite)) }
                 }
             }
         }
     }
+}
+
+/** One person: what they're doing, how far away they are, when they'll arrive, and what you can do. */
+@Composable
+private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
+    val now = System.currentTimeMillis()
+    val doing = when (friend.goal) {
+        LiveGoal.FOLLOW -> when {
+            friend.followsYou -> stringResource(R.string.live_friend_following_you)
+            friend.followingName != null -> stringResource(R.string.live_friend_following_other, friend.followingName)
+            else -> stringResource(R.string.live_friend_following_someone)
+        }
+        LiveGoal.MEET -> stringResource(R.string.live_friend_meeting)
+        LiveGoal.PLACE -> friend.placeName?.let { stringResource(R.string.live_friend_heading, it) }
+            ?: stringResource(R.string.live_friend_heading_somewhere)
+        null -> null
+    }
+    val gap = buildList {
+        friend.distanceM?.let { add(distanceText(it)) }
+        friend.etaAt?.takeIf { friend.goal != null && it > now }?.let {
+            add(stringResource(R.string.live_arrives_in, durationText(it - now)))
+        }
+        if (live.following == friend.uid) {
+            live.myEtaAt?.takeIf { it > now }?.let { add(stringResource(R.string.live_you_arrive_in, durationText(it - now))) }
+        }
+    }.joinToString(" · ")
+    val gapWarning = live.maxGapM?.takeIf { friend.pastGap }?.let { gapM ->
+        val gap = gapText(gapM)
+        when {
+            friend.isLeader -> stringResource(R.string.live_you_past_gap, gap)
+            live.isOwner -> stringResource(R.string.live_past_gap_you, gap)
+            else -> stringResource(R.string.live_past_gap_from, gap, live.leaderName.orEmpty())
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            val tags = listOfNotNull(
+                stringResource(R.string.live_leader).takeIf { friend.isLeader },
+                stringResource(R.string.live_at_stop).takeIf { friend.atStop },
+            ).joinToString(" · ")
+            Text(
+                if (tags.isEmpty()) friend.name else "${friend.name} · $tags",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            // Announced when it changes, such as someone starting to follow you.
+            doing?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (gap.isNotEmpty()) {
+                Text(gap, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            gapWarning?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+        if (friend.place != null && live.following != friend.uid) {
+            TextButton(onClick = { actions.goToFriendPlace(friend.uid) }) { Text(stringResource(R.string.live_go_there)) }
+        }
+        if (live.following == friend.uid) {
+            Text(
+                stringResource(R.string.live_you_follow),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        } else {
+            // Read as "Follow Riya", since every row has a Follow button.
+            val label = stringResource(R.string.live_follow_name, friend.name)
+            Button(
+                onClick = { actions.followFriend(friend.uid) },
+                enabled = live.following == null,
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label },
+            ) {
+                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.live_follow))
+            }
+        }
+    }
+}
+
+/** A stop: whose it is, why, and for the leader's, who has reached it and who is still coming. */
+@Composable
+private fun StopRow(stop: StopUi, live: LiveUi, actions: LiveActions) {
+    val place = stop.placeName
+    val title = when {
+        stop.byLeader && stop.mine -> if (place != null) stringResource(R.string.stop_card_you_wait_at, place) else stringResource(R.string.stop_card_you_wait)
+        stop.byLeader -> if (place != null) stringResource(R.string.stop_card_leader_at, stop.name, place) else stringResource(R.string.stop_card_leader, stop.name)
+        stop.mine -> if (place != null) stringResource(R.string.stop_card_you_at, place) else stringResource(R.string.stop_card_you)
+        else -> if (place != null) stringResource(R.string.stop_card_other_at, stop.name, place) else stringResource(R.string.stop_card_other, stop.name)
+    }
+    val details = buildList {
+        stop.reason?.let { add(it) }
+        if (stop.byLeader && stop.total > 0) add(pluralStringResource(R.plurals.stop_reached, stop.reached, stop.reached, stop.total))
+    }.joinToString(" · ")
+    Card(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = if (stop.byLeader) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (details.isNotEmpty()) {
+                    Text(details, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (stop.byLeader && stop.total > 0) {
+                    Text(
+                        if (stop.coming.isEmpty()) stringResource(R.string.stop_everyone_here)
+                        else stringResource(R.string.stop_coming, stop.coming.joinToString(", ")),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (!stop.mine) {
+                TextButton(onClick = { actions.goToStop(stop.uid) }, enabled = live.following == null) {
+                    Text(stringResource(R.string.stop_show))
+                }
+            }
+        }
+    }
+}
+
+/** "500 m" or "2 km": a gap the leader picked. */
+@Composable
+private fun gapText(meters: Int): String =
+    if (meters < 1000) stringResource(R.string.gap_m, meters)
+    else stringResource(R.string.gap_km, if (meters % 1000 == 0) "${meters / 1000}" else String.format("%.1f", meters / 1000.0))
+
+/** "8 min" or "1 h 5 min". */
+@Composable
+private fun durationText(ms: Long): String {
+    val minutes = ((ms + 59_999) / 60_000).toInt().coerceAtLeast(1)
+    return if (minutes < 60) stringResource(R.string.duration_min, minutes)
+    else stringResource(R.string.duration_h_min, minutes / 60, minutes % 60)
 }
 
 @Composable
@@ -168,6 +367,106 @@ fun LiveDialogs(state: PinpointState, actions: LiveActions) {
         null -> Unit
         LiveDialog.Start -> StartSheet(state, actions)
         is LiveDialog.Join -> JoinDialog(dialog.prefill, state, actions)
+        LiveDialog.Qr -> state.live?.let { QrDialog(it.code, actions) }
+        LiveDialog.AddStop -> AddStopDialog(state, actions)
+        LiveDialog.Gap -> state.live?.let { GapDialog(it.maxGapM, actions) }
+    }
+}
+
+/** Put up a stop: where you are or at the pin, with a reason if you like. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddStopDialog(state: PinpointState, actions: LiveActions) {
+    val hasPin = state.pin != null
+    var atPin by rememberSaveable { mutableStateOf(false) }
+    var reason by rememberSaveable { mutableStateOf("") }
+    val reasons = listOf(R.string.stop_reason_waiting, R.string.stop_reason_fuel, R.string.stop_reason_food, R.string.stop_reason_break)
+        .map { stringResource(it) }
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(R.string.add_stop_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.add_stop_body))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    reasons.forEach { value ->
+                        FilterChip(
+                            selected = reason == value,
+                            onClick = { reason = if (reason == value) "" else value },
+                            label = { Text(value) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(40) },
+                    label = { Text(stringResource(R.string.stop_reason_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (hasPin) {
+                    Column(Modifier.selectableGroup()) {
+                        ChoiceRow(stringResource(R.string.stop_where_here), selected = !atPin) { atPin = false }
+                        ChoiceRow(
+                            state.pinName?.let { stringResource(R.string.stop_where_pin, it) } ?: stringResource(R.string.stop_where_pin_unnamed),
+                            selected = atPin,
+                        ) { atPin = true }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { actions.addStop(reason.trim().ifEmpty { null }, atPin && hasPin) }) {
+                Text(stringResource(R.string.add_stop_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/** The leader picks how far anyone may drift before both are told. */
+@Composable
+private fun GapDialog(current: Int?, actions: LiveActions) {
+    var picked by rememberSaveable { mutableStateOf(current ?: 0) }
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(R.string.gap_title)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.gap_body), Modifier.padding(bottom = 8.dp))
+                Column(Modifier.selectableGroup()) {
+                    ChoiceRow(stringResource(R.string.gap_off), selected = picked == 0) { picked = 0 }
+                    GroupWatch.GAP_CHOICES.forEach { meters ->
+                        ChoiceRow(gapText(meters), selected = picked == meters) { picked = meters }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { actions.setMaxGap(picked.takeIf { it > 0 }) }) { Text(stringResource(R.string.gap_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/** A radio button with its label, the whole row tappable. */
+@Composable
+private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(12.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -209,7 +508,7 @@ private fun StartSheet(state: PinpointState, actions: LiveActions) {
             Problem(state)
             Button(
                 enabled = !busy && name.isNotBlank(),
-                onClick = { actions.startSharing(minutes, name.trim()) },
+                onClick = { actions.startSharing(minutes, name.trim(), showQr = false) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 if (busy) {
@@ -218,16 +517,29 @@ private fun StartSheet(state: PinpointState, actions: LiveActions) {
                 }
                 Text(stringResource(R.string.start_button))
             }
+            // For starting together in person: your friend scans the code off your screen.
+            OutlinedButton(
+                enabled = !busy && name.isNotBlank(),
+                onClick = { actions.startSharing(minutes, name.trim(), showQr = true) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.start_button_qr))
+            }
             HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.start_have_code),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(enabled = !busy, onClick = { actions.chooseLive(LiveDialog.Join("")) }) {
-                    Text(stringResource(R.string.start_enter_code))
+            Text(stringResource(R.string.start_have_code), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy, onClick = actions::scanQr, modifier = Modifier.weight(1f)) {
+                    Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.scan_qr))
                 }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = { actions.chooseLive(LiveDialog.Join("")) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.start_enter_code)) }
             }
         }
     }
@@ -250,6 +562,14 @@ private fun JoinDialog(prefill: String, state: PinpointState, actions: LiveActio
                     label = { Text(stringResource(R.string.join_code)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    trailingIcon = {
+                        IconButton(enabled = !busy, onClick = actions::scanQr) {
+                            Icon(
+                                painterResource(R.drawable.ic_qr_code_scanner),
+                                contentDescription = stringResource(R.string.scan_qr),
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 NameField(name) { name = it }
@@ -291,4 +611,44 @@ private fun Problem(state: PinpointState) {
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
+}
+
+/** Your code as a QR code. It holds the join link, so a camera app opens Pinpoint too. */
+@Composable
+private fun QrDialog(code: String, actions: LiveActions) {
+    val link = ShareCode.link(code)
+    val pretty = ShareCode.pretty(code)
+    val image = remember(link) { QrImage.of(link)?.asImageBitmap() }
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(R.string.qr_title)) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.qr_body))
+                if (image != null) {
+                    // Always dark on white with a margin, as scanners expect, even in dark theme.
+                    Image(
+                        bitmap = image,
+                        contentDescription = stringResource(R.string.qr_description, pretty),
+                        filterQuality = FilterQuality.None,
+                        modifier = Modifier
+                            .size(240.dp)
+                            .background(Color.White, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                    )
+                }
+                Text(pretty, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.done)) }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
+        },
+    )
 }

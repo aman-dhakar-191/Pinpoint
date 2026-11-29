@@ -29,6 +29,25 @@ class LiveLogicTest {
     }
 
     @Test
+    fun centroidOfTwoIsTheMidpoint() {
+        val c = checkNotNull(centroid(listOf(connaughtPlace, indiaGate)))
+        val mid = midpoint(connaughtPlace, indiaGate)
+        assertEquals(0.0, distanceMeters(c, mid), 1.0)
+    }
+
+    @Test
+    fun centroidOfAGroupIsInTheMiddle() {
+        val east = Point(0.0, 1.0)
+        val west = Point(0.0, -1.0)
+        val north = Point(1.0, 0.0)
+        val south = Point(-1.0, 0.0)
+        val c = checkNotNull(centroid(listOf(east, west, north, south)))
+        assertEquals(0.0, c.lat, 0.0001)
+        assertEquals(0.0, c.lng, 0.0001)
+        assertNull(centroid(emptyList()))
+    }
+
+    @Test
     fun midpointAcrossTheDateLine() {
         val mid = midpoint(Point(0.0, 179.0), Point(0.0, -179.0))
         assertEquals(180.0, kotlin.math.abs(mid.lng), 0.001)
@@ -66,6 +85,7 @@ class LiveLogicTest {
     fun normalizeCleansInputAndLinks() {
         assertEquals("2345678ABC", ShareCode.normalize(" 23456-78abc "))
         assertEquals("2345678ABC", ShareCode.normalize("pinpoint://join/2345678ABC"))
+        assertEquals("2345678ABC", ShareCode.normalize("https://aman-dhakar-191.github.io/Pinpoint/join/#2345678ABC"))
         assertNull(ShareCode.normalize("too short"))
         assertNull(ShareCode.normalize("2345678AB!"))
         assertNull("0 isn't in the alphabet", ShareCode.normalize("2345678AB0"))

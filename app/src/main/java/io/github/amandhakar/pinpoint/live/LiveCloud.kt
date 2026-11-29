@@ -27,7 +27,7 @@ enum class LiveMode(val key: String) {
 
 data class Member(val uid: String, val name: String, val point: Point, val updatedAt: Long)
 
-/** What someone in a session is navigating to: their friend, the point halfway, or a place. */
+/** What someone in a session is navigating to: a friend, the middle of the group, or a place. */
 enum class LiveGoal(val key: String) {
     FOLLOW("follow"),
     MEET("meet"),
@@ -40,14 +40,34 @@ enum class LiveGoal(val key: String) {
 }
 
 /**
- * Where someone is heading, shown to their friend. [route] is an encoded polyline ([RouteLine]).
+ * Where someone is heading, shown to the others. [route] is an encoded polyline ([RouteLine]).
  * An empty plan (no goal) means they aren't navigating.
+ *
+ * @property target whom they follow, by user id, when [goal] is [LiveGoal.FOLLOW]. Pinpoint 0.5
+ *   didn't send it, because a session then had two people.
+ * @property etaAt when they expect to arrive, in epoch milliseconds, from their navigation.
+ * @property remainingM how far they still have to go along their route, in metres.
  */
 data class Plan(
     val goal: LiveGoal? = null,
+    val target: String? = null,
     val placeName: String? = null,
     val place: Point? = null,
     val route: String? = null,
+    val etaAt: Long? = null,
+    val remainingM: Int? = null,
+)
+
+/**
+ * A stop someone added for the group to see: where they are waiting or have stopped, and why.
+ * The leader's stop (the owner's) is where the group gathers, so Pinpoint counts who has reached it.
+ */
+data class Stop(
+    val uid: String,
+    val point: Point,
+    val placeName: String? = null,
+    val reason: String? = null,
+    val updatedAt: Long,
 )
 
 data class LiveSession(
@@ -57,6 +77,10 @@ data class LiveSession(
     val expiresAt: Long,
     val members: List<Member>,
     val plans: Map<String, Plan> = emptyMap(),
+    /** Stops by user id: everyone can add one of their own. */
+    val stops: Map<String, Stop> = emptyMap(),
+    /** How far anyone may drift from the leader before both are told, or null for no limit. */
+    val maxGapM: Int? = null,
 )
 
 /**
@@ -65,14 +89,21 @@ data class LiveSession(
  * Layout (rules in firebase/database.rules.json):
  * sessions/{code}/meta = {owner, mode, expiresAt}
  * sessions/{code}/members/{uid} = {name, lat, lng, updatedAt}
- * sessions/{code}/plans/{uid} = {goal?, placeName?, placeLat?, placeLng?, route?, updatedAt}
+ * sessions/{code}/plans/{uid} = {goal?, target?, placeName?, placeLat?, placeLng?, route?, etaAt?, remainingM?, updatedAt}
+ * sessions/{code}/stops/{uid} = {lat, lng, placeName?, reason?, updatedAt}
+ * sessions/{code}/settings = {maxGapM?}, which only the owner (the group's leader) can write
  *
- * The code is the only way into a session: nobody can list sessions, and a member can only write
- * their own entries, only until the session expires.
+ * A session is a group: anyone with the code can join, up to [MAX_MEMBERS]. The code is the only
+ * way in: nobody can list sessions, and a member can only write their own entries, only until
+ * the session expires.
  */
 object LiveCloud {
     private const val TAG = "PinpointLive"
     private const val MAX_PLACE_NAME = 80
+    private const val MAX_REASON = 40
+
+    /** The most people in one session, so the map and the card stay readable. */
+    const val MAX_MEMBERS = 10
 
     /** False in builds made without google-services.json. Nothing here may be called then. */
     val available: Boolean get() = BuildConfig.HAS_FIREBASE
@@ -151,12 +182,15 @@ object LiveCloud {
     fun writePlan(code: String, uid: String, plan: Plan, onDone: (Boolean) -> Unit = {}) {
         val value = buildMap<String, Any> {
             plan.goal?.let { put("goal", it.key) }
+            plan.target?.let { put("target", it) }
             plan.placeName?.let { put("placeName", it.take(MAX_PLACE_NAME)) }
             plan.place?.let {
                 put("placeLat", it.lat)
                 put("placeLng", it.lng)
             }
             plan.route?.takeIf { it.length <= RouteLine.MAX_LENGTH }?.let { put("route", it) }
+            plan.etaAt?.let { put("etaAt", it) }
+            plan.remainingM?.let { put("remainingM", it.coerceAtLeast(0)) }
             put("updatedAt", ServerValue.TIMESTAMP)
         }
         session(code).child("plans").child(uid).setValue(value, DatabaseReference.CompletionListener { error, _ ->
@@ -165,12 +199,56 @@ object LiveCloud {
         })
     }
 
-    /** Removes this person's location and plan. The owner removes the whole session. */
+    /**
+     * Checks the database has this version's rules, by writing an empty plan and clearing this
+     * person's stop, which older rules refuse. [onDone] gets false when it doesn't.
+     */
+    fun checkRules(code: String, uid: String, onDone: (Boolean) -> Unit) {
+        writePlan(code, uid, Plan()) { ok ->
+            if (!ok) {
+                onDone(false)
+                return@writePlan
+            }
+            session(code).child("stops").child(uid).setValue(null, DatabaseReference.CompletionListener { error, _ ->
+                if (error != null) Log.w(TAG, "Stops refused: ${error.code} ${error.message}")
+                onDone(error == null)
+            })
+        }
+    }
+
+    /** Puts up this person's stop for the group, replacing any earlier one. */
+    fun writeStop(code: String, uid: String, point: Point, placeName: String?, reason: String?, onDone: (Boolean) -> Unit = {}) {
+        val value = buildMap<String, Any> {
+            put("lat", point.lat)
+            put("lng", point.lng)
+            placeName?.takeIf { it.isNotBlank() }?.let { put("placeName", it.take(MAX_PLACE_NAME)) }
+            reason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("reason", it.take(MAX_REASON)) }
+            put("updatedAt", ServerValue.TIMESTAMP)
+        }
+        session(code).child("stops").child(uid).setValue(value, DatabaseReference.CompletionListener { error, _ ->
+            if (error != null) Log.w(TAG, "Couldn't write stop: ${error.code} ${error.message}")
+            onDone(error == null)
+        })
+    }
+
+    fun clearStop(code: String, uid: String) {
+        session(code).child("stops").child(uid).removeValue().addOnFailureListener { Log.w(TAG, "Couldn't clear stop", it) }
+    }
+
+    /** Sets how far anyone may drift from the leader, or no limit. Only the owner may. */
+    fun writeMaxGap(code: String, meters: Int?, onDone: (Boolean) -> Unit = {}) {
+        session(code).child("settings").child("maxGapM").setValue(meters, DatabaseReference.CompletionListener { error, _ ->
+            if (error != null) Log.w(TAG, "Couldn't write the gap: ${error.code} ${error.message}")
+            onDone(error == null)
+        })
+    }
+
+    /** Removes this person's location, plan and stop. The owner removes the whole session. */
     fun leave(code: String, uid: String, isOwner: Boolean) {
         val done = if (isOwner) {
             session(code).removeValue()
         } else {
-            session(code).updateChildren(mapOf<String, Any?>("members/$uid" to null, "plans/$uid" to null))
+            session(code).updateChildren(mapOf<String, Any?>("members/$uid" to null, "plans/$uid" to null, "stops/$uid" to null))
         }
         done.addOnFailureListener { Log.w(TAG, "Couldn't leave session", it) }
     }
@@ -227,11 +305,27 @@ object LiveCloud {
             val lng = p.child("placeLng").getValue(Double::class.java)
             uid to Plan(
                 goal = LiveGoal.of(p.child("goal").getValue(String::class.java)),
+                target = p.child("target").getValue(String::class.java),
                 placeName = p.child("placeName").getValue(String::class.java),
                 place = if (lat != null && lng != null) Point(lat, lng) else null,
                 route = p.child("route").getValue(String::class.java),
+                etaAt = p.child("etaAt").getValue(Long::class.java),
+                remainingM = p.child("remainingM").getValue(Long::class.java)?.toInt(),
             )
         }.toMap()
-        return LiveSession(code, owner, mode, expiresAt, members, plans)
+        val stops = snapshot.child("stops").children.mapNotNull { st ->
+            val uid = st.key ?: return@mapNotNull null
+            val lat = st.child("lat").getValue(Double::class.java) ?: return@mapNotNull null
+            val lng = st.child("lng").getValue(Double::class.java) ?: return@mapNotNull null
+            uid to Stop(
+                uid = uid,
+                point = Point(lat, lng),
+                placeName = st.child("placeName").getValue(String::class.java),
+                reason = st.child("reason").getValue(String::class.java),
+                updatedAt = st.child("updatedAt").getValue(Long::class.java) ?: 0L,
+            )
+        }.toMap()
+        val maxGapM = snapshot.child("settings/maxGapM").getValue(Long::class.java)?.toInt()
+        return LiveSession(code, owner, mode, expiresAt, members, plans, stops, maxGapM)
     }
 }
