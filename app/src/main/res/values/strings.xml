@@ -83,7 +83,7 @@
     <string name="live_stop">Stop sharing</string>
     <string name="live_leave">Leave</string>
     <string name="live_stop_following">Stop following</string>
-    <string name="live_share_text">Let\'s see each other on Pinpoint until %1$s. Open pinpoint://join/%2$s or enter the code %3$s in Pinpoint.</string>
+    <string name="live_share_text">Let\'s see each other on Pinpoint until %1$s. Tap to join: https://aman-dhakar-191.github.io/Pinpoint/join/#%2$s (or enter the code %3$s in Pinpoint).</string>
     <string name="live_error_rules">Pinpoint needs the updated database rules. In Firebase, publish the rules from the Pinpoint repo, then try again.</string>
 
     <string name="for_15_min">15 min</string>

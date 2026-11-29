@@ -66,6 +66,7 @@ class LiveLogicTest {
     fun normalizeCleansInputAndLinks() {
         assertEquals("2345678ABC", ShareCode.normalize(" 23456-78abc "))
         assertEquals("2345678ABC", ShareCode.normalize("pinpoint://join/2345678ABC"))
+        assertEquals("2345678ABC", ShareCode.normalize("https://aman-dhakar-191.github.io/Pinpoint/join/#2345678ABC"))
         assertNull(ShareCode.normalize("too short"))
         assertNull(ShareCode.normalize("2345678AB!"))
         assertNull("0 isn't in the alphabet", ShareCode.normalize("2345678AB0"))
