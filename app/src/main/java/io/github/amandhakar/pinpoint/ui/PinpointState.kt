@@ -227,6 +227,12 @@ class PinpointState {
     var meetupRoutes by mutableStateOf<List<MeetupRoute>>(emptyList())
     var meetupRoutesBusy by mutableStateOf(false)
     var meetupRoutesProblem by mutableStateOf<Int?>(null)
+    /** Meetup settings: each paid Google request can be turned off. */
+    var meetupSpotsOn by mutableStateOf(true)
+    var meetupRoutesOn by mutableStateOf(true)
+    var meetupExactTwoWheeler by mutableStateOf(false)
+    var meetupSpotsUsedToday by mutableStateOf(0)
+    var meetupRoutesUsedToday by mutableStateOf(0)
     var savedName by mutableStateOf("")
     /** Following your friend or meeting halfway, rather than navigating to a pin. */
     var liveGoal by mutableStateOf<LiveGoal?>(null)

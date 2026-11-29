@@ -12,9 +12,9 @@ class MeetupRoutesTest {
     private val to = Point(17.4401, 78.3489)
 
     @Test
-    fun bodyAsksForTheCardsModeWithoutTraffic() {
-        val body = JSONObject(MeetupRoutes.body(from, to, TravelMode.TWO_WHEELER))
-        assertEquals("TWO_WHEELER", body.getString("travelMode"))
+    fun bodyAsksForTheModeWithoutTraffic() {
+        val body = JSONObject(MeetupRoutes.body(from, to, "WALK"))
+        assertEquals("WALK", body.getString("travelMode"))
         assertEquals(17.4486, body.getJSONObject("origin").getJSONObject("location").getJSONObject("latLng").getDouble("latitude"), 1e-9)
         assertEquals(78.3489, body.getJSONObject("destination").getJSONObject("location").getJSONObject("latLng").getDouble("longitude"), 1e-9)
         // Traffic-aware routing costs more; leaving it out keeps the default, traffic-unaware.
@@ -23,8 +23,14 @@ class MeetupRoutesTest {
 
     @Test
     fun modesMapToTheApisNames() {
-        assertEquals("DRIVE", MeetupRoutes.apiMode(TravelMode.CAR))
-        assertEquals("WALK", MeetupRoutes.apiMode(TravelMode.WALK))
+        assertEquals("DRIVE", MeetupRoutes.apiMode(TravelMode.CAR, exactTwoWheeler = true))
+        assertEquals("WALK", MeetupRoutes.apiMode(TravelMode.WALK, exactTwoWheeler = false))
+        assertEquals("TWO_WHEELER", MeetupRoutes.apiMode(TravelMode.TWO_WHEELER, exactTwoWheeler = true))
+    }
+
+    @Test
+    fun twoWheelerUsesCarRoutesUnlessAskedBecauseItCostsMore() {
+        assertEquals("DRIVE", MeetupRoutes.apiMode(TravelMode.TWO_WHEELER, exactTwoWheeler = false))
     }
 
     @Test

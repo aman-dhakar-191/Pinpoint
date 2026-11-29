@@ -12,7 +12,6 @@ import io.github.amandhakar.pinpoint.BuildConfig
 import io.github.amandhakar.pinpoint.live.Meetup
 import io.github.amandhakar.pinpoint.live.MeetupRoutes
 import io.github.amandhakar.pinpoint.live.PlanRoute
-import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.live.Point
 import io.github.amandhakar.pinpoint.live.Spot
 import io.github.amandhakar.pinpoint.live.SpotKind
@@ -114,7 +113,7 @@ class PlaceSearch(private val context: Context) {
      * per start (null where there's none), or null if the requests failed, and whether the key
      * isn't allowed to use the Routes API.
      */
-    fun routes(from: List<Point>, to: Point, mode: TravelMode, onResult: (routes: List<PlanRoute?>?, routesOff: Boolean) -> Unit) {
+    fun routes(from: List<Point>, to: Point, apiMode: String, onResult: (routes: List<PlanRoute?>?, routesOff: Boolean) -> Unit) {
         if (BuildConfig.MAPS_API_KEY.isEmpty()) {
             onResult(null, true)
             return
@@ -125,7 +124,7 @@ class PlaceSearch(private val context: Context) {
             val routes = try {
                 from.map { start ->
                     try {
-                        MeetupRoutes.parse(request("POST", MeetupRoutes.URL, MeetupRoutes.body(start, to, mode), fieldMask = MeetupRoutes.FIELDS))
+                        MeetupRoutes.parse(request("POST", MeetupRoutes.URL, MeetupRoutes.body(start, to, apiMode), fieldMask = MeetupRoutes.FIELDS))
                     } catch (e: PlacesUnavailable) {
                         throw e
                     } catch (e: Exception) {
