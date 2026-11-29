@@ -57,7 +57,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
+import io.github.amandhakar.pinpoint.live.DailyQuota
 import io.github.amandhakar.pinpoint.live.SpotKind
+import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.places.SavedPlace
 
@@ -86,6 +88,11 @@ interface MeetupActions {
     fun goToMeetupSpot(index: Int)
     fun shareMeetupSpot(index: Int)
     fun clearMeetup()
+
+    /** Settings for the paid Google requests Meetup makes. */
+    fun setMeetupSpotsOn(on: Boolean)
+    fun setMeetupRoutesOn(on: Boolean)
+    fun setExactTwoWheeler(on: Boolean)
 }
 
 /** The planner's sheet: who's coming and from where, and the spots that suit everyone. */
@@ -148,7 +155,7 @@ fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { actions.findMeetupSpots(kind) }, enabled = !state.meetupBusy) {
+                Button(onClick = { actions.findMeetupSpots(kind) }, enabled = !state.meetupBusy && state.meetupSpotsOn) {
                     Text(stringResource(if (state.meetupSpots.isEmpty()) R.string.meetup_search else R.string.meetup_search_again))
                 }
                 if (state.meetupBusy) {
@@ -160,6 +167,9 @@ fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
                     TextButton(onClick = actions::clearMeetup) { Text(stringResource(R.string.meetup_clear)) }
                 }
             }
+            if (!state.meetupSpotsOn) {
+                Text(stringResource(R.string.meetup_spots_off), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             state.meetupProblem?.let {
                 Text(
                     stringResource(it),
@@ -168,6 +178,28 @@ fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
                 )
             }
             state.meetupSpots.forEach { SpotCard(it, state.phase == NavPhase.IDLE, actions) }
+
+            HorizontalDivider()
+            Text(stringResource(R.string.meetup_settings), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            SettingSwitch(
+                title = stringResource(R.string.meetup_setting_spots),
+                detail = stringResource(R.string.meetup_setting_spots_detail, state.meetupSpotsUsedToday, DailyQuota.SPOT_SEARCHES_PER_DAY),
+                checked = state.meetupSpotsOn,
+                onChange = actions::setMeetupSpotsOn,
+            )
+            SettingSwitch(
+                title = stringResource(R.string.meetup_setting_routes),
+                detail = stringResource(R.string.meetup_setting_routes_detail, state.meetupRoutesUsedToday, DailyQuota.ROUTES_PER_DAY),
+                checked = state.meetupRoutesOn,
+                onChange = actions::setMeetupRoutesOn,
+            )
+            SettingSwitch(
+                title = stringResource(R.string.meetup_setting_two_wheeler),
+                detail = stringResource(R.string.meetup_setting_two_wheeler_detail),
+                checked = state.meetupExactTwoWheeler,
+                onChange = actions::setExactTwoWheeler,
+                enabled = state.meetupRoutesOn,
+            )
         }
     }
 }
@@ -319,6 +351,32 @@ internal fun MeetupRouteList(state: PinpointState) {
                 }
             }
         }
+        if (state.travelMode == TravelMode.TWO_WHEELER && !state.meetupExactTwoWheeler && state.meetupRoutes.isNotEmpty()) {
+            Text(
+                stringResource(R.string.meetup_two_wheeler_as_car),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** A setting with a short explanation, the whole row a switch. */
+@Composable
+private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(value = checked, enabled = enabled, onValueChange = onChange, role = Role.Switch),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

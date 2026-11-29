@@ -97,10 +97,17 @@ ratings, which Google bills as Nearby Search Enterprise, with fewer free request
 search (1,000 as of November 2026). Without Places on the key, meetup spots say so and the rest
 of the app works as before.
 
-Meetup routes use the **Routes API** (Compute Routes): one request per person, only when you tap
-**Show** on a spot or change the travel mode on its card, without traffic, and answers are kept
-while the app is open. Enable the Routes API in the Cloud project and add it to the key's API
-restrictions. Without it, the card says so and everything else works.
+Meetup routes use the **Routes API**, Compute Routes Essentials only (10,000 free a month as of
+November 2026): one request per person each time you tap **Show** on a spot or settle on a new
+travel mode on its card, with no traffic, waypoints or tolls. Two-wheeler routing is an Enterprise
+feature (1,000 free), so two-wheeler uses car routes unless you turn on exact two-wheeler routes.
+Answers are kept while the app is open. Enable the Routes API in the Cloud project and add it to
+the key's API restrictions. Without it, the card says so and everything else works.
+
+To keep costs down, the Meetup sheet's Settings turn spot suggestions and routes off, and each
+phone stops for the day after 10 spot searches and 60 route requests. As a backstop, set daily
+quotas in the Cloud console (Routes API and Places API (New), *Quotas & system limits*): about
+300 route requests and 30 nearby searches a day keep both inside their free monthly allowance.
 
 4. Use it:
    - **Releases:** add it to this repo as the secret `MAPS_API_KEY`

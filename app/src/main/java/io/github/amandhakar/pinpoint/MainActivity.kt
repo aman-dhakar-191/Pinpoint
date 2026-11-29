@@ -35,7 +35,9 @@ import io.github.amandhakar.pinpoint.live.LiveCloud
 import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.LiveMode
 import io.github.amandhakar.pinpoint.live.LiveSession
+import io.github.amandhakar.pinpoint.live.DailyQuota
 import io.github.amandhakar.pinpoint.live.Meetup
+import io.github.amandhakar.pinpoint.live.MeetupRoutes
 import io.github.amandhakar.pinpoint.live.PlanRoute
 import io.github.amandhakar.pinpoint.live.Spot
 import io.github.amandhakar.pinpoint.live.SpotKind
@@ -152,6 +154,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.savedPlaces = saved.load()
         state.travelMode = TravelMode.of(prefs.getString(KEY_TRAVEL_MODE, null))
         guide.travelMode = state.travelMode
+        state.meetupSpotsOn = prefs.getBoolean(KEY_MEETUP_SPOTS, true)
+        state.meetupRoutesOn = prefs.getBoolean(KEY_MEETUP_ROUTES, true)
+        state.meetupExactTwoWheeler = prefs.getBoolean(KEY_EXACT_TWO_WHEELER, false)
+        updateMeetupUsage()
         state.liveAvailable = LiveCloud.available
         state.savedName = LiveStore.savedName(this)
 
@@ -432,8 +438,15 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.travelMode = mode
         guide.travelMode = mode
         prefs.edit().putString(KEY_TRAVEL_MODE, mode.key).apply()
-        if (state.meetupRouteSpot != null) loadMeetupRoutes()
+        if (state.meetupRouteSpot != null) {
+            // Wait for the last of a few quick taps, so only the mode they settle on is fetched.
+            state.meetupRoutesBusy = true
+            handler.removeCallbacks(loadRoutesLater)
+            handler.postDelayed(loadRoutesLater, MODE_SETTLE_MS)
+        }
     }
+
+    private val loadRoutesLater = Runnable { loadMeetupRoutes() }
 
     override fun clearRecentPlaces() {
         recent.clear()
@@ -1048,6 +1061,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun openMeetup() {
         if (state.phase != NavPhase.IDLE) return
         state.meetupProblem = null
+        updateMeetupUsage() // A new day may have started since.
         state.meetupOpen = true
     }
 
@@ -1157,13 +1171,20 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             state.meetupProblem = R.string.meetup_need_people
             return
         }
+        if (!state.meetupSpotsOn) return
+        if (!spendQuota(KEY_SPOTS_QUOTA, 1, DailyQuota.SPOT_SEARCHES_PER_DAY)) {
+            state.meetupProblem = R.string.meetup_spots_limit
+            return
+        }
         val people = starts.map { it.second }
         val center = centroid(people) ?: return
         state.meetupBusy = true
         state.meetupProblem = null
         val radius = Meetup.searchRadius(center, people)
         search.nearby(center, radius, kind) { spots, placesOff ->
-            if (spots != null && spots.size < Meetup.MAX_SPOTS && radius < 5_000.0) {
+            if (spots != null && spots.size < Meetup.MAX_SPOTS && radius < 5_000.0 &&
+                spendQuota(KEY_SPOTS_QUOTA, 1, DailyQuota.SPOT_SEARCHES_PER_DAY)
+            ) {
                 // Too few close by: one wider look, then take what there is.
                 search.nearby(center, radius * 2, kind) { wider, off -> showMeetupSpots(wider ?: spots, starts, off) }
             } else {
@@ -1209,7 +1230,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.meetupOpen = false
         val position = spot.point.toLatLng()
         dropPin(position, spot.name, spot.address)
-        if (!withRoutes) {
+        if (!withRoutes || !state.meetupRoutesOn) {
             map.moveTo(position, MY_LOCATION_ZOOM)
             return
         }
@@ -1231,7 +1252,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val spot = state.meetupRouteSpot ?: return
         val starts = meetupRouteStarts()
         val mode = state.travelMode
-        val key = "${spot.lat},${spot.lng}|${mode.key}|" + starts.joinToString(";") { "${it.third.lat},${it.third.lng}" }
+        val apiMode = MeetupRoutes.apiMode(mode, state.meetupExactTwoWheeler)
+        // Keyed by what's asked of Google, so two-wheeler on car routes reuses car answers.
+        val key = "${spot.lat},${spot.lng}|$apiMode|" + starts.joinToString(";") { "${it.third.lat},${it.third.lng}" }
         val show = { routes: List<PlanRoute?> ->
             state.meetupRoutesBusy = false
             state.meetupRoutesProblem = null
@@ -1250,10 +1273,15 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
         routeCache[key]?.let { return show(it) }
         state.meetupRoutes = emptyList()
+        map.setPlanRoutes(emptyList())
+        if (!spendQuota(KEY_ROUTES_QUOTA, starts.size, DailyQuota.ROUTES_PER_DAY)) {
+            state.meetupRoutesBusy = false
+            state.meetupRoutesProblem = R.string.meetup_routes_limit
+            return
+        }
         state.meetupRoutesProblem = null
         state.meetupRoutesBusy = true
-        map.setPlanRoutes(emptyList())
-        search.routes(starts.map { it.third }, spot, mode) { routes, off ->
+        search.routes(starts.map { it.third }, spot, apiMode) { routes, off ->
             // The card moved on (another spot, another mode, or closed) while this was out.
             if (state.meetupRouteSpot != spot || state.travelMode != mode) return@routes
             if (routes == null) {
@@ -1266,7 +1294,47 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
     }
 
+    override fun setMeetupSpotsOn(on: Boolean) {
+        state.meetupSpotsOn = on
+        prefs.edit().putBoolean(KEY_MEETUP_SPOTS, on).apply()
+        if (on && state.meetupProblem == R.string.meetup_places_off) state.meetupProblem = null
+    }
+
+    override fun setMeetupRoutesOn(on: Boolean) {
+        state.meetupRoutesOn = on
+        prefs.edit().putBoolean(KEY_MEETUP_ROUTES, on).apply()
+        if (!on) clearMeetupRoutes()
+    }
+
+    override fun setExactTwoWheeler(on: Boolean) {
+        state.meetupExactTwoWheeler = on
+        prefs.edit().putBoolean(KEY_EXACT_TWO_WHEELER, on).apply()
+        if (state.meetupRouteSpot != null && state.travelMode == TravelMode.TWO_WHEELER) loadMeetupRoutes()
+    }
+
+    private fun today(): String = java.time.LocalDate.now().toString()
+
+    /**
+     * Counts [n] paid requests against today's cap on this phone. False, and nothing counted,
+     * when they don't fit.
+     */
+    private fun spendQuota(key: String, n: Int, cap: Int): Boolean {
+        val today = today()
+        val quota = DailyQuota.parse(prefs.getString(key, null))
+        if (!quota.allows(today, n, cap)) return false
+        prefs.edit().putString(key, quota.spend(today, n).encode()).apply()
+        updateMeetupUsage()
+        return true
+    }
+
+    private fun updateMeetupUsage() {
+        val today = today()
+        state.meetupSpotsUsedToday = DailyQuota.parse(prefs.getString(KEY_SPOTS_QUOTA, null)).usedOn(today)
+        state.meetupRoutesUsedToday = DailyQuota.parse(prefs.getString(KEY_ROUTES_QUOTA, null)).usedOn(today)
+    }
+
     private fun clearMeetupRoutes() {
+        handler.removeCallbacks(loadRoutesLater)
         state.meetupRouteSpot = null
         state.meetupRoutes = emptyList()
         state.meetupRoutesBusy = false
@@ -1459,6 +1527,14 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private companion object {
         const val KEY_ASKED_LOCATION = "asked_location"
         const val KEY_TRAVEL_MODE = "travel_mode"
+        const val KEY_MEETUP_SPOTS = "meetup_spots"
+        const val KEY_MEETUP_ROUTES = "meetup_routes"
+        const val KEY_EXACT_TWO_WHEELER = "meetup_exact_two_wheeler"
+        const val KEY_SPOTS_QUOTA = "quota_spots"
+        const val KEY_ROUTES_QUOTA = "quota_routes"
+
+        /** How long the travel mode must stay put before meetup routes are fetched for it. */
+        const val MODE_SETTLE_MS = 700L
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val MY_LOCATION_ZOOM = 16f
         /** Your own route to a meetup spot: Google's blue, like your dot. */

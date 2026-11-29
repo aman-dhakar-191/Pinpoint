@@ -327,6 +327,17 @@
     <string name="meetup_share_with">Share the meetup spot</string>
     <string name="meetup_need_people">Add at least two people to find a fair spot.</string>
     <string name="meetup_none">No spots found near the middle. Try another kind.</string>
+    <string name="meetup_routes_limit">Today\'s limit for routes on this phone is used up. It resets tomorrow.</string>
+    <string name="meetup_spots_limit">Today\'s limit for spot searches on this phone is used up. It resets tomorrow.</string>
+    <string name="meetup_spots_off">Spot suggestions are off in Settings below.</string>
+    <string name="meetup_two_wheeler_as_car">Two-wheeler times use car routes, which cost less.</string>
+    <string name="meetup_settings">Settings</string>
+    <string name="meetup_setting_spots">Suggest spots</string>
+    <string name="meetup_setting_spots_detail">Google Places. %1$d of %2$d searches used today.</string>
+    <string name="meetup_setting_routes">Show everyone\'s routes</string>
+    <string name="meetup_setting_routes_detail">Google Routes, on Show. %1$d of %2$d route requests used today.</string>
+    <string name="meetup_setting_two_wheeler">Exact two-wheeler routes</string>
+    <string name="meetup_setting_two_wheeler_detail">Costs more. When off, two-wheeler uses car routes.</string>
     <string name="meetup_routes_loading">Getting everyone\'s route…</string>
     <string name="meetup_route_time">%1$s · %2$s</string>
     <string name="meetup_no_route">No route</string>
