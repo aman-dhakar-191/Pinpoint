@@ -25,6 +25,10 @@ object ShareCode {
         return code.takeIf { c -> c.all { it in ALPHABET } }
     }
 
+    /** The tappable link a friend gets, also what the QR code holds. The code stays in the fragment,
+     *  so it never reaches the web server. The page opens Pinpoint with it. */
+    fun link(code: String): String = "https://aman-dhakar-191.github.io/Pinpoint/join/#$code"
+
     /** ABCDE-FGHJK, easier to read. */
     fun pretty(code: String): String = if (code.length == LENGTH) code.take(5) + "-" + code.drop(5) else code
 }

@@ -25,6 +25,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.libraries.navigation.NavigationView
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.amandhakar.pinpoint.live.ActiveLive
 import io.github.amandhakar.pinpoint.live.LiveCloud
 import io.github.amandhakar.pinpoint.live.LiveGoal
@@ -564,7 +568,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         return true
     }
 
-    override fun startSharing(minutes: Int, name: String) {
+    override fun startSharing(minutes: Int, name: String, showQr: Boolean) {
         if (!readyToShare()) return
         rememberName(name)
         state.liveBusy = true
@@ -594,7 +598,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
                 LiveStore.save(this, live)
                 LiveShareService.start(this)
                 beginLive(live)
-                shareCode()
+                if (showQr) showQr() else shareCode()
             }
         }
     }
@@ -644,9 +648,44 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     override fun shareCode() {
         val live = state.live ?: return
         val until = DateFormat.getTimeFormat(this).format(Date(live.expiresAt))
-        val text = getString(R.string.live_share_text, until, live.code, ShareCode.pretty(live.code))
+        val text = getString(R.string.live_share_text, until, ShareCode.link(live.code), ShareCode.pretty(live.code))
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         runCatching { startActivity(Intent.createChooser(send, getString(R.string.live_share_chooser))) }
+    }
+
+    override fun showQr() {
+        if (state.live == null) return
+        state.liveDialog = LiveDialog.Qr
+    }
+
+    /** Google's code scanner: its own camera screen, so Pinpoint needs no camera permission. */
+    override fun scanQr() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        val scanner = runCatching { GmsBarcodeScanning.getClient(this, options) }.getOrNull()
+        if (scanner == null) {
+            showJoinProblem(R.string.live_error_scanner)
+            return
+        }
+        scanner.startScan()
+            .addOnSuccessListener { barcode ->
+                val code = barcode.rawValue?.let(ShareCode::normalize)
+                if (code == null) {
+                    showJoinProblem(R.string.live_error_qr)
+                } else {
+                    state.liveProblem = null
+                    state.liveDialog = LiveDialog.Join(ShareCode.pretty(code))
+                }
+            }
+            .addOnFailureListener { error ->
+                val cancelled = (error as? MlKitException)?.errorCode == MlKitException.CODE_SCANNER_CANCELLED
+                if (!cancelled) showJoinProblem(R.string.live_error_scanner)
+            }
+    }
+
+    private fun showJoinProblem(@StringRes problem: Int) {
+        val current = state.liveDialog as? LiveDialog.Join
+        state.liveDialog = current ?: LiveDialog.Join("")
+        state.liveProblem = problem
     }
 
     private fun beginLive(live: ActiveLive) {

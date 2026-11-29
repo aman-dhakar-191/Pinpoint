@@ -1,6 +1,9 @@
 package io.github.amandhakar.pinpoint.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +40,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.live.LiveGoal
+import io.github.amandhakar.pinpoint.live.QrImage
 import io.github.amandhakar.pinpoint.live.ShareCode
 import java.util.Date
 
@@ -56,9 +64,15 @@ interface LiveActions {
     fun openLive()
     fun chooseLive(dialog: LiveDialog)
     fun closeLiveDialog()
-    fun startSharing(minutes: Int, name: String)
+    fun startSharing(minutes: Int, name: String, showQr: Boolean)
     fun join(code: String, name: String)
     fun shareCode()
+
+    /** Shows your code as a QR code, for a friend who is with you. */
+    fun showQr()
+
+    /** Opens the scanner for a friend's QR code, then the Join box with their code. */
+    fun scanQr()
     fun followFriend()
     fun meetHalfway()
 
@@ -154,6 +168,12 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                     if (live.friendHere) {
                         TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
                     } else {
+                        OutlinedButton(onClick = actions::showQr) {
+                            Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.show_qr))
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Button(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
                     }
                 }
@@ -168,6 +188,7 @@ fun LiveDialogs(state: PinpointState, actions: LiveActions) {
         null -> Unit
         LiveDialog.Start -> StartSheet(state, actions)
         is LiveDialog.Join -> JoinDialog(dialog.prefill, state, actions)
+        LiveDialog.Qr -> state.live?.let { QrDialog(it.code, actions) }
     }
 }
 
@@ -209,7 +230,7 @@ private fun StartSheet(state: PinpointState, actions: LiveActions) {
             Problem(state)
             Button(
                 enabled = !busy && name.isNotBlank(),
-                onClick = { actions.startSharing(minutes, name.trim()) },
+                onClick = { actions.startSharing(minutes, name.trim(), showQr = false) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 if (busy) {
@@ -218,16 +239,29 @@ private fun StartSheet(state: PinpointState, actions: LiveActions) {
                 }
                 Text(stringResource(R.string.start_button))
             }
+            // For starting together in person: your friend scans the code off your screen.
+            OutlinedButton(
+                enabled = !busy && name.isNotBlank(),
+                onClick = { actions.startSharing(minutes, name.trim(), showQr = true) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.start_button_qr))
+            }
             HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.start_have_code),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(enabled = !busy, onClick = { actions.chooseLive(LiveDialog.Join("")) }) {
-                    Text(stringResource(R.string.start_enter_code))
+            Text(stringResource(R.string.start_have_code), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy, onClick = actions::scanQr, modifier = Modifier.weight(1f)) {
+                    Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.scan_qr))
                 }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = { actions.chooseLive(LiveDialog.Join("")) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.start_enter_code)) }
             }
         }
     }
@@ -250,6 +284,14 @@ private fun JoinDialog(prefill: String, state: PinpointState, actions: LiveActio
                     label = { Text(stringResource(R.string.join_code)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    trailingIcon = {
+                        IconButton(enabled = !busy, onClick = actions::scanQr) {
+                            Icon(
+                                painterResource(R.drawable.ic_qr_code_scanner),
+                                contentDescription = stringResource(R.string.scan_qr),
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 NameField(name) { name = it }
@@ -291,4 +333,44 @@ private fun Problem(state: PinpointState) {
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
+}
+
+/** Your code as a QR code. It holds the join link, so a camera app opens Pinpoint too. */
+@Composable
+private fun QrDialog(code: String, actions: LiveActions) {
+    val link = ShareCode.link(code)
+    val pretty = ShareCode.pretty(code)
+    val image = remember(link) { QrImage.of(link)?.asImageBitmap() }
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(R.string.qr_title)) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.qr_body))
+                if (image != null) {
+                    // Always dark on white with a margin, as scanners expect, even in dark theme.
+                    Image(
+                        bitmap = image,
+                        contentDescription = stringResource(R.string.qr_description, pretty),
+                        filterQuality = FilterQuality.None,
+                        modifier = Modifier
+                            .size(240.dp)
+                            .background(Color.White, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                    )
+                }
+                Text(pretty, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.done)) }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
+        },
+    )
 }

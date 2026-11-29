@@ -49,6 +49,9 @@ sealed interface LiveDialog {
 
     /** Join a friend with the code they sent. */
     data class Join(val prefill: String) : LiveDialog
+
+    /** Your code as a QR code, for a friend who is with you. */
+    data object Qr : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */
