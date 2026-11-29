@@ -64,6 +64,23 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.live.GroupWatch
+import io.github.amandhakar.pinpoint.live.SpotKind
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.selection.toggleable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.QrImage
 import io.github.amandhakar.pinpoint.live.ShareCode
@@ -92,8 +109,35 @@ interface LiveActions {
     /** Drops a pin where someone is heading, so you can navigate there too. */
     fun goToFriendPlace(uid: String)
 
-    /** Puts up your stop for the group, where you are or at the pin, with an optional reason. */
-    fun addStop(reason: String?, atPin: Boolean)
+    /**
+     * Puts up your stop for the group, where you are or at the pin, with an optional reason. A
+     * leader's [final] stop ends the group once everyone is in.
+     */
+    fun addStop(reason: String?, atPin: Boolean, final: Boolean)
+
+    /** Shows a quick status to the group, or clears yours when [text] is null. */
+    fun sendStatus(text: String?)
+
+    /** Sends an SOS to the group from where you are. */
+    fun sendSos()
+
+    /** Takes your SOS back. */
+    fun cancelSos()
+
+    /** Says how to send an SOS, after a tap that wasn't held long enough. */
+    fun sosHint()
+
+    /** Looks for meetup spots near the middle of the group and shares the best few. */
+    fun findMeetup(kind: SpotKind)
+
+    /** Votes for a meetup spot, or takes the vote back. */
+    fun voteSpot(index: Int)
+
+    /** Drops a pin on a meetup spot. */
+    fun goToSpot(index: Int)
+
+    /** The leader makes a spot the group's last stop, so everyone heads there. */
+    fun meetAtSpot(index: Int)
 
     fun clearStop()
 
@@ -145,7 +189,40 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                     )
                 }
             }
+            if (live.mySos) {
+                Banner(stringResource(R.string.sos_you_sent), danger = true) {
+                    Button(onClick = actions::cancelSos) { Text(stringResource(R.string.sos_ok)) }
+                }
+            }
+            friends.filter { it.sosAt != null }.forEach { friend ->
+                Banner(stringResource(R.string.sos_from, friend.name, clockTime(friend.sosAt!!)), danger = true) {
+                    TextButton(onClick = { actions.followFriend(friend.uid) }, enabled = live.following == null) {
+                        Text(stringResource(R.string.live_follow))
+                    }
+                }
+            }
+            live.myStatus?.let {
+                Text(
+                    stringResource(R.string.live_your_status, it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             live.stops.forEach { StopRow(it, live, actions) }
+            live.meetup?.let { meetup ->
+                val votes = meetup.spots.sumOf { it.voters.size }
+                Banner(
+                    stringResource(
+                        R.string.meetup_card,
+                        stringResource(R.string.meetup_open),
+                        if (votes == 0) stringResource(R.string.meetup_no_votes) else pluralStringResource(R.plurals.meetup_votes, votes, votes, meetup.spots.flatMap { it.voters }.distinct().joinToString(", ")),
+                    ),
+                    danger = false,
+                ) {
+                    TextButton(onClick = { actions.chooseLive(LiveDialog.Meetup) }) { Text(stringResource(R.string.meetup_vote)) }
+                }
+            }
             if (friends.isEmpty()) {
                 Text(
                     stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code)),
@@ -165,12 +242,13 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                         FriendRow(friend, live, actions)
                     }
                 }
-                OutlinedButton(
-                    onClick = actions::meetHalfway,
-                    enabled = live.following == null,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                ) {
-                    Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = actions::meetHalfway, enabled = live.following == null, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
+                    }
+                    OutlinedButton(onClick = { actions.chooseLive(LiveDialog.Meetup) }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.meetup_find))
+                    }
                 }
             }
             FlowRow(
@@ -178,6 +256,9 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (friends.isNotEmpty()) {
+                    TextButton(onClick = { actions.chooseLive(LiveDialog.Status) }) { Text(stringResource(R.string.live_status)) }
+                }
                 if (live.myStop == null) {
                     TextButton(onClick = { actions.chooseLive(LiveDialog.AddStop) }) { Text(stringResource(R.string.live_add_stop)) }
                 } else {
@@ -211,6 +292,7 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                     TextButton(onClick = actions::showQr) { Text(stringResource(R.string.show_qr)) }
                     TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_invite)) }
                 }
+                if (friends.isNotEmpty() && !live.mySos) SosButton(actions)
             }
         }
     }
@@ -268,6 +350,26 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
             }
             if (gap.isNotEmpty()) {
                 Text(gap, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            friend.status?.let {
+                Text(
+                    "\u201C$it\u201D",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            friend.battery?.let { level ->
+                val low = level <= GroupWatch.LOW_BATTERY && !friend.charging
+                Text(
+                    when {
+                        low -> stringResource(R.string.live_battery_low, level)
+                        friend.charging -> stringResource(R.string.live_battery_charging, level)
+                        else -> stringResource(R.string.live_battery, level)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             gapWarning?.let {
                 Text(
@@ -331,11 +433,17 @@ private fun StopRow(stop: StopUi, live: LiveUi, actions: LiveActions) {
                     Text(details, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 if (stop.byLeader && stop.total > 0) {
+                    stop.arrived.forEachIndexed { i, (name, at) ->
+                        Text(stringResource(R.string.stop_arrived_line, i + 1, name, clockTime(at)), style = MaterialTheme.typography.bodySmall)
+                    }
                     Text(
                         if (stop.coming.isEmpty()) stringResource(R.string.stop_everyone_here)
                         else stringResource(R.string.stop_coming, stop.coming.joinToString(", ")),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (stop.final) {
+                        Text(stringResource(R.string.stop_final_note), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             if (!stop.mine) {
@@ -370,6 +478,8 @@ fun LiveDialogs(state: PinpointState, actions: LiveActions) {
         LiveDialog.Qr -> state.live?.let { QrDialog(it.code, actions) }
         LiveDialog.AddStop -> AddStopDialog(state, actions)
         LiveDialog.Gap -> state.live?.let { GapDialog(it.maxGapM, actions) }
+        LiveDialog.Status -> state.live?.let { StatusDialog(it.myStatus, actions) }
+        LiveDialog.Meetup -> state.live?.let { MeetupSheet(it, state, actions) }
     }
 }
 
@@ -380,6 +490,8 @@ private fun AddStopDialog(state: PinpointState, actions: LiveActions) {
     val hasPin = state.pin != null
     var atPin by rememberSaveable { mutableStateOf(false) }
     var reason by rememberSaveable { mutableStateOf("") }
+    var final by rememberSaveable { mutableStateOf(false) }
+    val leader = state.live?.isOwner == true
     val reasons = listOf(R.string.stop_reason_waiting, R.string.stop_reason_fuel, R.string.stop_reason_food, R.string.stop_reason_break)
         .map { stringResource(it) }
     AlertDialog(
@@ -405,6 +517,19 @@ private fun AddStopDialog(state: PinpointState, actions: LiveActions) {
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (leader) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(value = final, onValueChange = { final = it }, role = Role.Checkbox),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = final, onCheckedChange = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.stop_final), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
                 if (hasPin) {
                     Column(Modifier.selectableGroup()) {
                         ChoiceRow(stringResource(R.string.stop_where_here), selected = !atPin) { atPin = false }
@@ -417,7 +542,7 @@ private fun AddStopDialog(state: PinpointState, actions: LiveActions) {
             }
         },
         confirmButton = {
-            Button(onClick = { actions.addStop(reason.trim().ifEmpty { null }, atPin && hasPin) }) {
+            Button(onClick = { actions.addStop(reason.trim().ifEmpty { null }, atPin && hasPin, final && leader) }) {
                 Text(stringResource(R.string.add_stop_confirm))
             }
         },
@@ -452,6 +577,224 @@ private fun GapDialog(current: Int?, actions: LiveActions) {
             TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.cancel)) }
         },
     )
+}
+
+/** A highlighted line in the live card, with one action at its end. */
+@Composable
+private fun Banner(text: String, danger: Boolean, action: @Composable () -> Unit) {
+    Surface(
+        color = if (danger) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = if (danger) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive },
+            )
+            action()
+        }
+    }
+}
+
+/**
+ * Sends an SOS after a 2-second hold, so a pocket tap can't. A short tap says how. With a screen
+ * reader, its long-press action sends it.
+ */
+@Composable
+private fun SosButton(actions: LiveActions) {
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableFloatStateOf(0f) }
+    val send by rememberUpdatedState(actions::sendSos)
+    val hint by rememberUpdatedState(actions::sosHint)
+    val label = stringResource(R.string.sos_hold)
+    val sendLabel = stringResource(R.string.sos_send)
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = label) { hint(); true }
+                onLongClick(label = sendLabel) { send(); true }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    var sent = false
+                    val job = scope.launch {
+                        val start = System.currentTimeMillis()
+                        while (!sent) {
+                            progress = ((System.currentTimeMillis() - start) / SOS_HOLD_MS.toFloat()).coerceAtMost(1f)
+                            if (progress >= 1f) {
+                                sent = true
+                                send()
+                            }
+                            delay(16)
+                        }
+                    }
+                    tryAwaitRelease()
+                    job.cancel()
+                    progress = 0f
+                    if (!sent) hint()
+                })
+            },
+    ) {
+        Column(Modifier.width(IntrinsicSize.Max)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+            )
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(4.dp).alpha(if (progress > 0f) 1f else 0f),
+            )
+        }
+    }
+}
+
+private const val SOS_HOLD_MS = 2_000L
+
+/** A quick status everyone sees, from a few presets or your own words. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatusDialog(current: String?, actions: LiveActions) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val presets = listOf(R.string.status_on_my_way, R.string.status_5_min, R.string.status_traffic, R.string.status_late, R.string.status_here)
+        .map { stringResource(it) }
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(R.string.status_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.status_body))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    presets.forEach { value ->
+                        FilterChip(selected = text == value, onClick = { text = if (text == value) "" else value }, label = { Text(value) })
+                    }
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(40) },
+                    label = { Text(stringResource(R.string.status_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (current != null) {
+                    TextButton(onClick = { actions.sendStatus(null) }) { Text(stringResource(R.string.status_clear)) }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { actions.sendStatus(text.trim()) }, enabled = text.isNotBlank()) { Text(stringResource(R.string.status_send)) }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/** Find meetup spots near the middle, see how far each is for everyone, vote, and (the leader) pick one. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MeetupSheet(live: LiveUi, state: PinpointState, actions: LiveActions) {
+    var kind by rememberSaveable { mutableStateOf(SpotKind.CAFE) }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val meetup = live.meetup
+    ModalBottomSheet(onDismissRequest = actions::closeLiveDialog, sheetState = sheet) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.meetup_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            Text(stringResource(R.string.meetup_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    SpotKind.CAFE to R.string.meetup_kind_cafe,
+                    SpotKind.FOOD to R.string.meetup_kind_food,
+                    SpotKind.MALL to R.string.meetup_kind_mall,
+                    SpotKind.PARK to R.string.meetup_kind_park,
+                ).forEach { (value, label) ->
+                    FilterChip(selected = kind == value, onClick = { kind = value }, label = { Text(stringResource(label)) })
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { actions.findMeetup(kind) }, enabled = !state.meetupBusy) {
+                    Text(stringResource(if (meetup == null) R.string.meetup_search else R.string.meetup_search_again))
+                }
+                if (state.meetupBusy) {
+                    Spacer(Modifier.width(16.dp))
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                }
+            }
+            state.meetupProblem?.let {
+                Text(
+                    stringResource(it),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (meetup != null) {
+                Text(
+                    stringResource(R.string.meetup_found_by, meetup.byName),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                meetup.spots.forEach { SpotCard(it, live, actions) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpotCard(spot: SpotUi, live: LiveUi, actions: LiveActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("${spot.index + 1}. ${spot.name}", style = MaterialTheme.typography.titleMedium)
+            spot.rating?.let { rating ->
+                Text(
+                    stringResource(R.string.meetup_rating, String.format("%.1f", rating), spot.ratings?.let { if (it >= 1000) String.format("%.1fk", it / 1000.0) else "$it" } ?: "0"),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            spot.address?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(
+                spot.distances.joinToString(" · ") { (name, m) -> "$name ${distanceText(m).substringBefore(" away")}" },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                if (spot.voters.isEmpty()) stringResource(R.string.meetup_no_votes)
+                else pluralStringResource(R.plurals.meetup_votes, spot.voters.size, spot.voters.size, spot.voters.joinToString(", ")),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val voteLabel = stringResource(if (spot.myVote) R.string.meetup_unvote_name else R.string.meetup_vote_name, spot.name)
+                if (spot.myVote) {
+                    Button(onClick = { actions.voteSpot(spot.index) }, modifier = Modifier.semantics { contentDescription = voteLabel }) {
+                        Text(stringResource(R.string.meetup_voted))
+                    }
+                } else {
+                    OutlinedButton(onClick = { actions.voteSpot(spot.index) }, modifier = Modifier.semantics { contentDescription = voteLabel }) {
+                        Text(stringResource(R.string.meetup_vote))
+                    }
+                }
+                TextButton(onClick = { actions.goToSpot(spot.index) }, enabled = live.following == null) { Text(stringResource(R.string.meetup_go)) }
+                if (live.isOwner) {
+                    TextButton(onClick = { actions.meetAtSpot(spot.index) }) { Text(stringResource(R.string.meetup_meet_here)) }
+                }
+            }
+        }
+    }
 }
 
 /** A radio button with its label, the whole row tappable. */

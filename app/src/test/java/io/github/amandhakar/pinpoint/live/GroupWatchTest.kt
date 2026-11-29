@@ -50,29 +50,70 @@ class GroupWatchTest {
     }
 
     @Test
-    fun reachingTheLeadersStopIsCounted() {
+    fun reachingTheLeadersStopIsToldInOrder() {
         val watch = GroupWatch("lead")
         val stop = mapOf("lead" to Stop("lead", base, "Dhaba", null, 1))
-        watch.update(session(listOf(member("lead", base), member("ravi", north(2_000.0)), member("sam", north(4_000.0))), stop), now)
-        assertEquals(setOf("lead"), watch.reachedStop)
+        val members = listOf(member("lead", base), member("ravi", north(80.0)), member("sam", north(4_000.0)))
+        val leadIn = mapOf("lead" to Arrival(1, 10))
+        watch.update(session(members, stop).copy(arrivals = leadIn), now)
 
-        val events = watch.update(session(listOf(member("lead", base), member("ravi", north(80.0)), member("sam", north(4_000.0))), stop), now)
+        val events = watch.update(session(members, stop).copy(arrivals = leadIn + ("ravi" to Arrival(1, 20))), now)
         assertEquals(listOf(GroupEvent.ReachedStop("ravi", "Ravi", "Lead", 2, 3)), events)
-        // Wandering off a little doesn't take them off the list, or tell anyone again.
-        assertTrue(watch.update(session(listOf(member("lead", base), member("ravi", north(400.0)), member("sam", north(4_000.0))), stop), now).isEmpty())
-        assertEquals(setOf("lead", "ravi"), watch.reachedStop)
+        val s = session(members, stop).copy(arrivals = leadIn + ("ravi" to Arrival(1, 20)) + ("sam" to Arrival(1, 15)))
+        assertEquals(listOf("lead", "sam", "ravi"), s.arrivedInOrder)
+        val last = watch.update(s, now)
+        assertTrue(last.contains(GroupEvent.AllArrived("Lead", final = false)))
+        // Told once.
+        assertTrue(watch.update(s, now).isEmpty())
     }
 
     @Test
-    fun aMovedStopStartsTheCountAgain() {
+    fun arrivalsForAnOldStopDontCount() {
+        val members = listOf(member("lead", base), member("ravi", north(50.0)))
+        val s = session(members, mapOf("lead" to Stop("lead", base, null, null, 2))).copy(arrivals = mapOf("ravi" to Arrival(1, 5)))
+        assertTrue(s.arrivedInOrder.isEmpty())
+        assertEquals(2L, GroupWatch.arrivalDue(s, "ravi", north(50.0)))
+        assertEquals(null, GroupWatch.arrivalDue(s, "ravi", north(1_000.0)))
+        val after = s.copy(arrivals = mapOf("ravi" to Arrival(2, 9)))
+        assertEquals(null, GroupWatch.arrivalDue(after, "ravi", north(50.0)))
+    }
+
+    @Test
+    fun aMovedStopIsTold() {
         val watch = GroupWatch("sam")
         val members = listOf(member("lead", base), member("ravi", north(50.0)), member("sam", north(4_000.0)))
         watch.update(session(members, mapOf("lead" to Stop("lead", base, null, null, 1))), now)
-        assertEquals(setOf("lead", "ravi"), watch.reachedStop)
         val moved = mapOf("lead" to Stop("lead", north(10_000.0), null, null, 2))
-        val events = watch.update(session(members, moved), now)
-        assertEquals(listOf(GroupEvent.StopAdded("lead", "Lead", true, null, null)), events)
-        assertTrue(watch.reachedStop.isEmpty())
+        assertEquals(listOf(GroupEvent.StopAdded("lead", "Lead", true, null, null)), watch.update(session(members, moved), now))
+    }
+
+    @Test
+    fun statusBatteryAndMeetupAreTold() {
+        val watch = GroupWatch("ravi")
+        val full = listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 60))
+        watch.update(session(full), now)
+        val low = listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 12))
+        val s = session(low).copy(
+            statuses = mapOf("sam" to Status("Stuck in traffic", now - 1_000)),
+            meetup = MeetupPost("lead", 7, SpotKind.CAFE, listOf(Spot("Cafe", null, base))),
+        )
+        val events = watch.update(s, now)
+        assertTrue(events.contains(GroupEvent.StatusPosted("sam", "Sam", "Stuck in traffic")))
+        assertTrue(events.contains(GroupEvent.BatteryLow("sam", "Sam", 12)))
+        assertTrue(events.contains(GroupEvent.MeetupSuggested("lead", "Lead", 1)))
+        assertTrue(watch.update(s, now).isEmpty())
+        // Charging clears it, so a later drop is told again.
+        watch.update(session(listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 12, charging = true))), now)
+        assertEquals(listOf(GroupEvent.BatteryLow("sam", "Sam", 11)), watch.update(session(listOf(member("lead", base), member("ravi", base), member("sam", base).copy(battery = 11))), now))
+    }
+
+    @Test
+    fun aRecentSosIsToldEvenOnTheFirstLook() {
+        val watch = GroupWatch("ravi")
+        val s = session(listOf(member("lead", base), member("ravi", base))).copy(sos = mapOf("lead" to Sos(north(10.0), now - 60_000)))
+        assertEquals(listOf(GroupEvent.SosSent("lead", "Lead", north(10.0))), watch.update(s, now))
+        val old = GroupWatch("ravi")
+        assertTrue(old.update(s.copy(sos = mapOf("lead" to Sos(base, now - GroupWatch.SOS_FRESH_MS - 1))), now).isEmpty())
     }
 
     @Test

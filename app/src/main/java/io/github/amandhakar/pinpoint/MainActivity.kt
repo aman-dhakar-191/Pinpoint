@@ -35,6 +35,9 @@ import io.github.amandhakar.pinpoint.live.LiveCloud
 import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.LiveMode
 import io.github.amandhakar.pinpoint.live.LiveSession
+import io.github.amandhakar.pinpoint.live.Meetup
+import io.github.amandhakar.pinpoint.live.Spot
+import io.github.amandhakar.pinpoint.live.SpotKind
 import io.github.amandhakar.pinpoint.live.LiveShareService
 import io.github.amandhakar.pinpoint.live.LiveStore
 import io.github.amandhakar.pinpoint.live.Plan
@@ -64,7 +67,10 @@ import io.github.amandhakar.pinpoint.ui.LiveDialog
 import io.github.amandhakar.pinpoint.ui.LiveUi
 import io.github.amandhakar.pinpoint.ui.MapActions
 import io.github.amandhakar.pinpoint.ui.MapFriend
+import io.github.amandhakar.pinpoint.ui.MapMark
 import io.github.amandhakar.pinpoint.ui.MapStop
+import io.github.amandhakar.pinpoint.ui.MeetupUi
+import io.github.amandhakar.pinpoint.ui.SpotUi
 import io.github.amandhakar.pinpoint.ui.StopUi
 import io.github.amandhakar.pinpoint.ui.MapOverlay
 import io.github.amandhakar.pinpoint.ui.NavPhase
@@ -524,9 +530,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
     private val throttle = RerouteThrottle()
     private var friendPoints: Map<String, Point> = emptyMap()
     private var following: String? = null
-    /** Who has reached the leader's stop. Notifications come from LiveShareService; this only shows it. */
-    private var groupWatch: GroupWatch? = null
-    private var groupWatchUid: String? = null
+    /** The latest look at the session, for the meetup search and votes. */
+    private var lastSession: LiveSession? = null
     private var liveTarget: Point? = null
     private val sendPlanAgain = Runnable { publishPlan(force = true) }
     private var capNoticeShown = false
@@ -725,11 +730,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         val me = myPoint()
         val now = System.currentTimeMillis()
         friendPoints = others.associate { it.uid to it.point }
-        if (uid != null && groupWatchUid != uid) {
-            groupWatch = GroupWatch(uid)
-            groupWatchUid = uid
-        }
-        val reached = groupWatch?.let { it.update(session, now); it.reachedStop }.orEmpty()
+        lastSession = session
+        val arrivedOrder = session.arrivedInOrder
+        val reached = arrivedOrder.toSet()
         val leader = session.owner
         val leaderPoint = session.members.firstOrNull { it.uid == leader }?.point
         val gap = session.maxGapM
@@ -754,6 +757,11 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
                 isLeader = member.uid == leader,
                 atStop = leaderStop != null && member.uid in reached,
                 pastGap = pastGap(if (member.uid == leader) me else member.point),
+                status = session.statuses[member.uid]?.takeIf { now - it.at <= GroupWatch.STATUS_FRESH_MS }?.text,
+                battery = member.battery,
+                charging = member.charging,
+                sosAt = session.sos[member.uid]?.at,
+                sosPoint = session.sos[member.uid]?.point,
             )
         }
         val you = getString(R.string.you)
@@ -774,6 +782,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
                 } else {
                     emptyList()
                 },
+                arrived = if (byLeader) {
+                    arrivedOrder.map { (if (it == uid) you else names.getValue(it)) to session.arrivals.getValue(it).at }
+                } else {
+                    emptyList()
+                },
+                final = byLeader && stop.final,
             )
         }.sortedWith(compareBy({ !it.byLeader }, { !it.mine }, { it.name.lowercase() }))
         state.live = current.copy(
@@ -783,6 +797,20 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
             leaderName = names[leader]?.takeIf { leader != uid },
             maxGapM = gap,
             stops = stops,
+            myStatus = uid?.let { session.statuses[it] }?.takeIf { now - it.at <= GroupWatch.STATUS_FRESH_MS }?.text,
+            mySos = uid != null && uid in session.sos,
+            meetup = meetupUi(session, uid, names, me),
+        )
+        val meetupSpots = state.live?.meetup?.spots.orEmpty()
+        map.setSpots(
+            meetupSpots.map { spot ->
+                MapMark("spot${spot.index}", spot.point.toLatLng(), "${spot.index + 1}. ${spot.name}", spot.rating?.let { ratingText(it, spot.ratings) })
+            },
+        )
+        map.setSos(
+            friends.mapNotNull { f ->
+                f.sosPoint?.let { MapMark("sos${f.uid}", it.toLatLng(), getString(R.string.sos_marker, f.name), f.sosAt?.let(::clock)) }
+            },
         )
         map.setStops(
             stops.map { stop ->
@@ -907,13 +935,143 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         guide.navigateTo(target.toLatLng(), liveTitle())
     }
 
+    private fun clock(ms: Long): String = DateFormat.getTimeFormat(this).format(Date(ms))
+
+    private fun ratingText(rating: Double, ratings: Int?): String =
+        getString(R.string.meetup_rating, String.format("%.1f", rating), ratings?.let { compactCount(it) } ?: "0")
+
+    private fun compactCount(n: Int): String = if (n >= 1000) String.format("%.1fk", n / 1000.0) else n.toString()
+
+    /** The meetup spots as the sheet shows them, with everyone's distance and the votes. */
+    private fun meetupUi(session: LiveSession, uid: String?, names: Map<String, String>, me: Point?): MeetupUi? {
+        val post = session.meetup ?: return null
+        val you = getString(R.string.you)
+        val votes = session.currentVotes
+        val others = session.members.filter { it.uid != uid }
+        return MeetupUi(
+            at = post.at,
+            byName = if (post.by == uid) you else names[post.by] ?: getString(R.string.your_friend),
+            spots = post.spots.mapIndexed { i, spot ->
+                SpotUi(
+                    index = i,
+                    name = spot.name,
+                    address = spot.address,
+                    point = spot.point,
+                    rating = spot.rating,
+                    ratings = spot.ratings,
+                    distances = listOfNotNull(me?.let { you to distanceMeters(it, spot.point) }) +
+                        others.map { names.getValue(it.uid) to distanceMeters(it.point, spot.point) },
+                    voters = votes.filterValues { it == i }.keys.map { if (it == uid) you else names[it] ?: getString(R.string.your_friend) },
+                    myVote = uid != null && votes[uid] == i,
+                )
+            },
+        )
+    }
+
+    override fun sendStatus(text: String?) {
+        val live = state.live ?: return
+        val uid = LiveCloud.currentUid() ?: return
+        state.liveDialog = null
+        LiveCloud.writeStatus(live.code, uid, text) { ok ->
+            state.say(if (!ok) R.string.live_error_rules else if (text == null) R.string.status_cleared else R.string.status_sent)
+        }
+    }
+
+    override fun sendSos() {
+        val live = state.live ?: return
+        val uid = LiveCloud.currentUid() ?: return
+        val point = myPoint()
+        if (point == null) {
+            state.say(R.string.no_location_yet)
+            return
+        }
+        LiveCloud.writeSos(live.code, uid, point) { ok -> state.say(if (ok) R.string.sos_sent else R.string.live_error_rules) }
+    }
+
+    override fun cancelSos() {
+        val live = state.live ?: return
+        val uid = LiveCloud.currentUid() ?: return
+        LiveCloud.writeSos(live.code, uid, null) { ok -> if (ok) state.say(R.string.sos_cleared) }
+    }
+
+    override fun sosHint() = state.say(R.string.sos_hint)
+
+    override fun findMeetup(kind: SpotKind) {
+        val live = state.live ?: return
+        val uid = LiveCloud.currentUid() ?: return
+        val people = listOfNotNull(myPoint()) + friendPoints.values
+        val center = if (people.size >= 2) centroid(people) else null
+        if (center == null) {
+            state.meetupProblem = R.string.meetup_need_people
+            return
+        }
+        state.meetupBusy = true
+        state.meetupProblem = null
+        val radius = Meetup.searchRadius(center, people)
+        search.nearby(center, radius, kind) { spots, placesOff ->
+            if (spots != null && spots.size < Meetup.MAX_SPOTS && radius < 5_000.0) {
+                // Too few close by: one wider look, then take what there is.
+                search.nearby(center, radius * 2, kind) { wider, off -> shareSpots(live.code, uid, kind, wider ?: spots, people, off) }
+            } else {
+                shareSpots(live.code, uid, kind, spots, people, placesOff)
+            }
+        }
+    }
+
+    private fun shareSpots(code: String, uid: String, kind: SpotKind, spots: List<Spot>?, people: List<Point>, placesOff: Boolean) {
+        if (state.live?.code != code) return
+        val ranked = spots?.let { Meetup.rank(it, people) }
+        when {
+            ranked == null -> {
+                state.meetupBusy = false
+                state.meetupProblem = if (placesOff) R.string.meetup_places_off else R.string.meetup_failed
+            }
+            ranked.isEmpty() -> {
+                state.meetupBusy = false
+                state.meetupProblem = R.string.meetup_none
+            }
+            else -> LiveCloud.writeMeetup(code, uid, kind, ranked) { ok ->
+                state.meetupBusy = false
+                if (!ok) state.meetupProblem = R.string.live_error_rules
+            }
+        }
+    }
+
+    override fun voteSpot(index: Int) {
+        val live = state.live ?: return
+        val uid = LiveCloud.currentUid() ?: return
+        val post = lastSession?.meetup ?: return
+        val mine = live.meetup?.spots?.getOrNull(index)?.myVote == true
+        LiveCloud.writeVote(live.code, uid, if (mine) null else index, post.at)
+    }
+
+    override fun goToSpot(index: Int) {
+        val spot = state.live?.meetup?.spots?.getOrNull(index) ?: return
+        if (state.phase != NavPhase.IDLE) return
+        state.liveDialog = null
+        val position = spot.point.toLatLng()
+        dropPin(position, spot.name, spot.address)
+        map.moveTo(position, MY_LOCATION_ZOOM)
+    }
+
+    override fun meetAtSpot(index: Int) {
+        val live = state.live ?: return
+        if (!live.isOwner) return
+        val uid = LiveCloud.currentUid() ?: return
+        val spot = live.meetup?.spots?.getOrNull(index) ?: return
+        state.liveDialog = null
+        LiveCloud.writeStop(live.code, uid, spot.point, spot.name, getString(R.string.meetup_reason), final = true) { ok ->
+            state.say(if (ok) R.string.meetup_chosen else R.string.live_error_rules)
+        }
+    }
+
     private fun stopTitle(stop: StopUi): String = when {
         stop.mine -> getString(R.string.stop_yours)
         stop.byLeader -> getString(R.string.stop_leader, stop.name)
         else -> getString(R.string.stop_by, stop.name)
     }
 
-    override fun addStop(reason: String?, atPin: Boolean) {
+    override fun addStop(reason: String?, atPin: Boolean, final: Boolean) {
         val live = state.live ?: return
         val uid = LiveCloud.currentUid() ?: return
         val pin = state.pin
@@ -923,7 +1081,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
             return
         }
         state.liveDialog = null
-        LiveCloud.writeStop(live.code, uid, point, state.pinName.takeIf { atPin && pin != null }, reason) { ok ->
+        LiveCloud.writeStop(live.code, uid, point, state.pinName.takeIf { atPin && pin != null }, reason, final = final && live.isOwner) { ok ->
             state.say(if (ok) R.string.stop_added else R.string.live_error_rules)
         }
     }
@@ -1021,8 +1179,11 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, Guide.Listene
         handler.removeCallbacks(sendPlanAgain)
         map.setFriends(emptyList())
         map.setStops(emptyList())
-        groupWatch = null
-        groupWatchUid = null
+        map.setSpots(emptyList())
+        map.setSos(emptyList())
+        lastSession = null
+        state.meetupBusy = false
+        state.meetupProblem = null
         map.setMeetPoint(null)
         state.live = null
         if (live != null && live.sharing && stopService) LiveShareService.stop(live.code, live.isOwner)

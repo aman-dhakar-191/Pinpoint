@@ -42,6 +42,12 @@ data class LiveUi(
     val maxGapM: Int? = null,
     /** Stops people put up, the leader's first, then yours, then the rest. */
     val stops: List<StopUi> = emptyList(),
+    /** Your own quick status, while it shows. */
+    val myStatus: String? = null,
+    /** Whether you have an SOS out. */
+    val mySos: Boolean = false,
+    /** Spots someone found to meet at, with the group's votes. */
+    val meetup: MeetupUi? = null,
 ) {
     val myStop: StopUi? get() = stops.firstOrNull { it.mine }
 
@@ -76,6 +82,14 @@ data class Friend(
      * whether you are.
      */
     val pastGap: Boolean = false,
+    /** Their quick status, while it shows. */
+    val status: String? = null,
+    /** Their battery percentage, when their Pinpoint sends it. */
+    val battery: Int? = null,
+    val charging: Boolean = false,
+    /** When they sent an SOS, if they have one out, and where from. */
+    val sosAt: Long? = null,
+    val sosPoint: Point? = null,
 )
 
 /** A stop someone put up for the group. */
@@ -92,6 +106,31 @@ data class StopUi(
     val reached: Int = 0,
     val total: Int = 0,
     val coming: List<String> = emptyList(),
+    /** For the leader's stop: who got there, in order, and when. */
+    val arrived: List<Pair<String, Long>> = emptyList(),
+    /** The leader's last stop: the group ends once everyone is in. */
+    val final: Boolean = false,
+)
+
+/** Meetup spots for the group, as the sheet shows them. */
+data class MeetupUi(
+    val at: Long,
+    /** Who found them, "You" when it was you. */
+    val byName: String,
+    val spots: List<SpotUi>,
+)
+
+data class SpotUi(
+    val index: Int,
+    val name: String,
+    val address: String?,
+    val point: Point,
+    val rating: Double?,
+    val ratings: Int?,
+    /** Each person's straight-line distance to it, you first. */
+    val distances: List<Pair<String, Double>>,
+    val voters: List<String>,
+    val myVote: Boolean,
 )
 
 /** Which live-location dialog is open. */
@@ -110,6 +149,12 @@ sealed interface LiveDialog {
 
     /** The leader picks how far anyone may drift. */
     data object Gap : LiveDialog
+
+    /** Send a quick status such as "5 min away". */
+    data object Status : LiveDialog
+
+    /** Find, vote on and pick a meetup spot. */
+    data object Meetup : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */
@@ -147,6 +192,8 @@ class PinpointState {
     var liveDialog by mutableStateOf<LiveDialog?>(null)
     var liveBusy by mutableStateOf(false)
     var liveProblem by mutableStateOf<Int?>(null)
+    var meetupBusy by mutableStateOf(false)
+    var meetupProblem by mutableStateOf<Int?>(null)
     var savedName by mutableStateOf("")
     /** Following your friend or meeting halfway, rather than navigating to a pin. */
     var liveGoal by mutableStateOf<LiveGoal?>(null)

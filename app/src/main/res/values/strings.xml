@@ -249,4 +249,82 @@
     <string name="group_you_drifted_title">You\'re %1$s from %2$s</string>
     <string name="group_member_drifted_title">%1$s is %2$s</string>
     <string name="group_gap_body">That\'s more than the %1$s gap your group set.</string>
+    <!-- Status, battery, arrivals, SOS and meetup spots -->
+    <string name="group_all_in_title">Everyone\'s here</string>
+    <string name="group_all_in_body">The whole group reached the stop.</string>
+    <string name="group_all_in_ending">That was the last stop, so the group ends in 2 minutes.</string>
+    <string name="group_status_title">%1$s: %2$s</string>
+    <string name="group_battery_title">%1$s\'s battery is at %2$d%%</string>
+    <string name="group_battery_body">Their phone may go quiet soon.</string>
+    <string name="sos_channel">SOS from your group</string>
+    <string name="group_sos_title">SOS from %1$s</string>
+    <string name="group_sos_body">Open Pinpoint to see where they are. Pinpoint only alerts your group, not emergency services.</string>
+    <plurals name="group_meetup_title">
+        <item quantity="one">%1$s found %2$d meetup spot</item>
+        <item quantity="other">%1$s found %2$d meetup spots</item>
+    </plurals>
+    <string name="group_meetup_body">Open Pinpoint to vote.</string>
+
+    <string name="live_status">Status</string>
+    <string name="status_title">Your status</string>
+    <string name="status_body">Everyone in the group sees it for 30 minutes and gets a notification.</string>
+    <string name="status_on_my_way">On my way</string>
+    <string name="status_5_min">5 min away</string>
+    <string name="status_traffic">Stuck in traffic</string>
+    <string name="status_late">Running late</string>
+    <string name="status_here">I\'m here</string>
+    <string name="status_hint">Or write your own</string>
+    <string name="status_send">Send</string>
+    <string name="status_clear">Clear status</string>
+    <string name="status_sent">Status sent.</string>
+    <string name="status_cleared">Status cleared.</string>
+    <string name="live_your_status">Your status: %1$s</string>
+    <string name="live_battery">Battery %1$d%%</string>
+    <string name="live_battery_charging">Battery %1$d%%, charging</string>
+    <string name="live_battery_low">Battery low: %1$d%%</string>
+
+    <string name="stop_final">End the group when everyone\'s here</string>
+    <string name="stop_final_note">Last stop: the group ends once everyone\'s here.</string>
+    <string name="stop_arrived_line">%1$d. %2$s, %3$s</string>
+
+    <string name="sos_hold">Hold for SOS</string>
+    <string name="sos_send">Send SOS</string>
+    <string name="sos_hint">Hold the button for 2 seconds to send an SOS to your group.</string>
+    <string name="sos_sent">SOS sent to your group. It doesn\'t call emergency services.</string>
+    <string name="sos_you_sent">You sent an SOS to your group.</string>
+    <string name="sos_ok">I\'m OK</string>
+    <string name="sos_cleared">SOS taken back.</string>
+    <string name="sos_from">SOS from %1$s at %2$s</string>
+    <string name="sos_marker">SOS: %1$s</string>
+
+    <string name="meetup_find">Find a meetup spot</string>
+    <string name="meetup_open">Meetup spots</string>
+    <string name="meetup_title">Meetup spot</string>
+    <string name="meetup_body">Pinpoint looks near the middle of the group for well-rated places, and puts first the ones where nobody travels much further than the others. Distances are in a straight line.</string>
+    <string name="meetup_kind_cafe">Cafe</string>
+    <string name="meetup_kind_food">Food</string>
+    <string name="meetup_kind_mall">Mall</string>
+    <string name="meetup_kind_park">Park</string>
+    <string name="meetup_search">Find spots</string>
+    <string name="meetup_search_again">Find again</string>
+    <string name="meetup_found_by">Found by %1$s</string>
+    <string name="meetup_vote">Vote</string>
+    <string name="meetup_voted">Voted</string>
+    <string name="meetup_vote_name">Vote for %1$s</string>
+    <string name="meetup_unvote_name">Take back your vote for %1$s</string>
+    <string name="meetup_go">Show</string>
+    <string name="meetup_meet_here">Meet here</string>
+    <string name="meetup_reason">Meetup</string>
+    <string name="meetup_chosen">Meetup set. Everyone gets a notification and can head there.</string>
+    <plurals name="meetup_votes">
+        <item quantity="one">%1$d vote: %2$s</item>
+        <item quantity="other">%1$d votes: %2$s</item>
+    </plurals>
+    <string name="meetup_no_votes">No votes yet</string>
+    <string name="meetup_rating">%1$s stars (%2$s)</string>
+    <string name="meetup_need_people">Meetup spots need at least one other person\'s location.</string>
+    <string name="meetup_none">No spots found near the middle of the group. Try another kind.</string>
+    <string name="meetup_places_off">Spot search needs Places API (New) turned on for your Maps key in Google Cloud.</string>
+    <string name="meetup_failed">Couldn\'t search for spots. Check your connection and try again.</string>
+    <string name="meetup_card">%1$s · %2$s</string>
 </resources>

@@ -30,6 +30,8 @@ class PinpointMap(private val view: NavigationView) {
     private var wantedFriends: List<MapFriend> = emptyList()
     private val stopMarkers = mutableMapOf<String, Marker>()
     private var wantedStops: List<MapStop> = emptyList()
+    private val layers = mutableMapOf<String, MutableMap<String, Marker>>()
+    private val wantedLayers = mutableMapOf<String, Pair<List<MapMark>, Float>>()
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
     private var padding = IntArray(4)
@@ -58,6 +60,7 @@ class PinpointMap(private val view: NavigationView) {
             applyPin()
             applyFriends()
             applyStops()
+            wantedLayers.keys.forEach(::applyLayer)
             applyMeetPoint()
         }
     }
@@ -84,6 +87,41 @@ class PinpointMap(private val view: NavigationView) {
     fun setStops(stops: List<MapStop>) {
         wantedStops = stops
         applyStops()
+    }
+
+    /** Meetup spots the group can vote on. */
+    fun setSpots(spots: List<MapMark>) = setLayer("spots", spots, BitmapDescriptorFactory.HUE_CYAN)
+
+    /** Where people sent an SOS from. */
+    fun setSos(marks: List<MapMark>) = setLayer("sos", marks, BitmapDescriptorFactory.HUE_RED)
+
+    private fun setLayer(name: String, marks: List<MapMark>, hue: Float) {
+        wantedLayers[name] = marks to hue
+        applyLayer(name)
+    }
+
+    private fun applyLayer(name: String) {
+        val map = map ?: return
+        val (marks, hue) = wantedLayers[name] ?: return
+        val markers = layers.getOrPut(name) { mutableMapOf() }
+        val wanted = marks.associateBy { it.id }
+        (markers.keys - wanted.keys).forEach { markers.remove(it)?.remove() }
+        wanted.forEach { (id, mark) ->
+            val marker = markers[id]
+            if (marker == null) {
+                map.addMarker(
+                    MarkerOptions()
+                        .position(mark.position)
+                        .title(mark.title)
+                        .snippet(mark.snippet)
+                        .icon(BitmapDescriptorFactory.defaultMarker(hue)),
+                )?.let { markers[id] = it }
+            } else {
+                marker.position = mark.position
+                marker.title = mark.title
+                marker.snippet = mark.snippet
+            }
+        }
     }
 
     /** The middle of the group, or null. */
@@ -274,3 +312,6 @@ data class MapStop(
     val snippet: String?,
     val byLeader: Boolean,
 )
+
+/** A plain marker: a meetup spot or an SOS. */
+data class MapMark(val id: String, val position: LatLng, val title: String, val snippet: String? = null)
