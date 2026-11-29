@@ -37,6 +37,9 @@ object Meetup {
     const val MIN_RATING = 3.8
     const val MIN_RATINGS = 20
 
+    /** How many metres of extra travel one more star is worth, at full confidence. */
+    private const val RATING_WEIGHT_M = 600.0
+
     /**
      * How far around the middle to look, in metres: wider for a spread-out group, so the spots
      * aren't all on one corner, but never so wide that "the middle" stops meaning anything.
@@ -63,7 +66,7 @@ object Meetup {
         val worst = distances.max()
         val best = distances.min()
         val confidence = ((spot.ratings ?: 0) / 50.0).coerceAtMost(1.0)
-        val ratingBonus = ((spot.rating ?: 3.5) - 3.5) * 400.0 * confidence
+        val ratingBonus = ((spot.rating ?: 3.5) - 3.5) * RATING_WEIGHT_M * confidence
         return worst + 0.5 * (worst - best) - ratingBonus
     }
 
