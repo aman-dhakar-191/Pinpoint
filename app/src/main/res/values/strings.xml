@@ -265,7 +265,7 @@
     <string name="sos_channel">SOS from your group</string>
     <string name="group_sos_title">SOS from %1$s</string>
     <string name="group_sos_body">Sent at %1$s. Tap to see where they are. Pinpoint only alerts your group, not emergency services.</string>
-    <string name="sos_channel_description">Loud, like an alarm, even with the ringer on silent, so you don't miss a friend's SOS.</string>
+    <string name="sos_channel_description">Loud, like an alarm, even with the ringer on silent, so you don\'t miss a friend\'s SOS.</string>
     <string name="sos_open_in_maps">Open in Maps</string>
 
     <string name="live_status">Status</string>
@@ -304,22 +304,22 @@
     <string name="sos_try">SOS (beta)</string>
     <string name="sos_settings">SOS settings</string>
     <string name="sos_title">SOS (experimental)</string>
-    <string name="sos_about">Hold the SOS button for 2 seconds to pin where you are for everyone in this group, with a loud alert on their phones. It only alerts your group, never emergency services. It's still being tested, so don't rely on it alone.</string>
+    <string name="sos_about">Hold the SOS button for 2 seconds to pin where you are for everyone in this group, with a loud alert on their phones. It only alerts your group, never emergency services. It\'s still being tested, so don\'t rely on it alone.</string>
     <string name="sos_switch">Show the SOS button</string>
     <string name="sos_off_for_everyone">SOS is switched off for everyone at the moment.</string>
     <string name="sos_offline_title">With no internet</string>
-    <string name="sos_offline_direct">Your SOS goes to the group once you're back online. If it hasn't got through after 10 seconds, Pinpoint also texts these people your location by SMS from your phone. Normal SMS charges apply.</string>
-    <string name="sos_offline_compose">Your SOS goes to the group once you're back online. Meanwhile, Text opens your messaging app with your location and these people filled in, for you to send.</string>
+    <string name="sos_offline_direct">Your SOS goes to the group once you\'re back online. If it hasn\'t got through after 10 seconds, Pinpoint also texts these people your location by SMS from your phone. Normal SMS charges apply.</string>
+    <string name="sos_offline_compose">Your SOS goes to the group once you\'re back online. Meanwhile, Text opens your messaging app with your location and these people filled in, for you to send.</string>
     <string name="sos_add_contact">Add someone to text</string>
     <string name="sos_remove_contact">Remove %1$s</string>
-    <string name="sos_sms_needed">Pinpoint can't send SMS yet, so it can only open your messaging app.</string>
+    <string name="sos_sms_needed">Pinpoint can\'t send SMS yet, so it can only open your messaging app.</string>
     <string name="sos_allow_sms">Allow SMS</string>
     <string name="sos_reliable_title">So the alert gets through</string>
-    <string name="sos_reliable_body">Everyone in the group needs Pinpoint's notifications allowed. On Xiaomi, Redmi and POCO phones, also open App info, set Battery saver to No restrictions and turn on Autostart, or the alert can arrive late.</string>
+    <string name="sos_reliable_body">Everyone in the group needs Pinpoint\'s notifications allowed. On Xiaomi, Redmi and POCO phones, also open App info, set Battery saver to No restrictions and turn on Autostart, or the alert can arrive late.</string>
     <string name="sos_battery_restricted">Battery saver is limiting Pinpoint on this phone.</string>
     <string name="sos_open_app_info">Open App info</string>
     <string name="sos_sending">Sending your SOS to the group…</string>
-    <string name="sos_waiting_signal">No internet. Your SOS goes to the group as soon as you're back online.</string>
+    <string name="sos_waiting_signal">No internet. Your SOS goes to the group as soon as you\'re back online.</string>
     <plurals name="sos_reached">
         <item quantity="one">You sent an SOS. It reached %1$d of %2$d phone in your group.</item>
         <item quantity="other">You sent an SOS. It reached %1$d of %2$d phones in your group.</item>
@@ -331,14 +331,14 @@
     <string name="sos_text">Text</string>
     <string name="sos_texted">SOS texted.</string>
     <string name="sos_texted_offline">No internet, so your SOS was texted too.</string>
-    <string name="sos_text_failed">Couldn't send the SMS. Tap Text to try your messaging app.</string>
-    <string name="sos_offline_text_hint">Your SOS hasn't got through yet. Tap Text to send your location by SMS.</string>
+    <string name="sos_text_failed">Couldn\'t send the SMS. Tap Text to try your messaging app.</string>
+    <string name="sos_offline_text_hint">Your SOS hasn\'t got through yet. Tap Text to send your location by SMS.</string>
     <string name="sos_no_sms_app">No messaging app to send the text.</string>
     <string name="sos_no_contacts_app">No contacts app to pick from.</string>
-    <string name="sos_contact_unreadable">Couldn't read that contact's number.</string>
+    <string name="sos_contact_unreadable">Couldn\'t read that contact\'s number.</string>
     <string name="sos_text_someone">A friend</string>
-    <string name="sos_text_message">SOS from %1$s (sent with Pinpoint). I need help. I'm here: %2$s at %3$s</string>
-    <string name="sos_text_message_no_location">SOS from %1$s (sent with Pinpoint). I need help. My phone couldn't find my location.</string>
+    <string name="sos_text_message">SOS from %1$s (sent with Pinpoint). I need help. I\'m here: %2$s at %3$s</string>
+    <string name="sos_text_message_no_location">SOS from %1$s (sent with Pinpoint). I need help. My phone couldn\'t find my location.</string>
 
     <!-- Meetup planner: friends' places, without live sharing -->
     <string name="meetup_open">Meetup</string>
