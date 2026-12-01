@@ -90,7 +90,7 @@ firebase/database.rules.json ── who may read and write a sharing session
 | Search and meetup | Places API (New), Routes API, Android geocoder |
 | Live sharing | Firebase Anonymous Auth and Realtime Database |
 | Package | `io.github.amandhakar.pinpoint`, Android 8.0 (API 26) or newer |
-| CI | GitHub Actions: signed release workflow |
+| CI | GitHub Actions: lint, unit tests and a debug build on every PR and on `main`; signed release workflow |
 
 ## Setup, build and release
 
