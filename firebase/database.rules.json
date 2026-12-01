@@ -158,6 +158,15 @@
             }
           }
         },
+        "sosSeen": {
+          "$sender": {
+            ".write": "auth != null && auth.uid === $sender && !newData.exists()",
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
+              ".validate": "newData.isNumber()"
+            }
+          }
+        },
         "settings": {
           ".write": "auth != null && root.child('sessions').child($code).child('meta/owner').val() === auth.uid && (!newData.exists() || root.child('sessions').child($code).child('meta/expiresAt').val() > now)",
           "maxGapM": {
@@ -167,6 +176,12 @@
             ".validate": false
           }
         }
+      }
+    },
+    "flags": {
+      ".read": "auth != null",
+      "$flag": {
+        ".validate": "newData.isBoolean()"
       }
     }
   }

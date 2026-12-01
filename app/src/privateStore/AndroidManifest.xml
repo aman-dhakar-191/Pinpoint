@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Only in the private store build: texts your SOS contacts by itself when an SOS can't get
+         through online. Google Play restricts this permission, so the play build has none and
+         opens the messaging app instead. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Texting is optional: phones and tablets without a SIM can still install Pinpoint. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+</manifest>

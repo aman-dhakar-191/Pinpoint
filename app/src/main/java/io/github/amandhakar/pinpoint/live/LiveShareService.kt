@@ -2,6 +2,7 @@ package io.github.amandhakar.pinpoint.live
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,6 +13,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -220,10 +224,14 @@ class LiveShareService : Service() {
         unwatch?.invoke()
         val watch = GroupWatch(id)
         groupWatch = watch
+        val acks = SosAcks(id)
         unwatch = LiveCloud.watch(live.code, onChange = { session ->
             if (session != null && groupWatch === watch) {
                 lastSession = session
-                watch.update(session, System.currentTimeMillis()).forEach(::tell)
+                val now = System.currentTimeMillis()
+                watch.update(session, now).forEach(::tell)
+                // Tells each sender this phone got their SOS, for their "reached N of M".
+                acks.due(session, now).forEach { (sender, at) -> LiveCloud.ackSos(live.code, id, sender, at) }
                 checkArrival()
                 checkAllIn(session)
             }
@@ -238,9 +246,7 @@ class LiveShareService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(GROUP_CHANNEL, getString(R.string.group_channel), NotificationManager.IMPORTANCE_HIGH),
         )
-        manager.createNotificationChannel(
-            NotificationChannel(SOS_CHANNEL, getString(R.string.sos_channel), NotificationManager.IMPORTANCE_HIGH),
-        )
+        createSosChannel(manager)
         val (tag, title, body) = when (event) {
             is GroupEvent.StopAdded -> Triple(
                 "stop:${event.uid}",
@@ -263,7 +269,11 @@ class LiveShareService : Service() {
                 getString(R.string.group_battery_title, event.name, event.level),
                 getString(R.string.group_battery_body),
             )
-            is GroupEvent.SosSent -> Triple("sos:${event.uid}", getString(R.string.group_sos_title, event.name), getString(R.string.group_sos_body))
+            is GroupEvent.SosSent -> Triple(
+                "sos:${event.uid}",
+                getString(R.string.group_sos_title, event.name),
+                getString(R.string.group_sos_body, DateFormat.getTimeFormat(this).format(Date(event.at))),
+            )
             is GroupEvent.YouDrifted -> Triple(
                 "gap:me",
                 getString(R.string.group_you_drifted_title, distance(event.distanceM), event.leaderName),
@@ -281,20 +291,58 @@ class LiveShareService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         val sos = event is GroupEvent.SosSent
-        val notification = NotificationCompat.Builder(this, if (sos) SOS_CHANNEL else GROUP_CHANNEL)
+        val builder = NotificationCompat.Builder(this, if (sos) SOS_CHANNEL else GROUP_CHANNEL)
             .setSmallIcon(R.drawable.ic_group)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(if (sos) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
+            .setPriority(if (sos) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+        if (event is GroupEvent.SosSent) {
+            // Shows on the lock screen, and opens where they are in any maps app.
+            builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            val where = PendingIntent.getActivity(
+                this, event.uid.hashCode(),
+                Intent(Intent.ACTION_VIEW, Uri.parse(SosLogic.mapsLink(event.point))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, getString(R.string.sos_open_in_maps), where)
+        }
+        val notification = builder.build()
         try {
             manager.notify(tag, GROUP_NOTIFICATION_ID, notification)
         } catch (e: SecurityException) {
             Log.w(TAG, "Couldn't notify", e)
         }
+    }
+
+    /**
+     * The SOS channel: an alarm sound, which Android plays even with the ringer on silent, a long
+     * vibration and the lock screen. It may also break through Do Not Disturb when the person allowed
+     * that for Pinpoint. A channel's sound can't change once made, so this is a new channel, and the
+     * old, quieter one is removed.
+     */
+    private fun createSosChannel(manager: NotificationManager) {
+        manager.deleteNotificationChannel(OLD_SOS_CHANNEL)
+        val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val channel = NotificationChannel(SOS_CHANNEL, getString(R.string.sos_channel), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = getString(R.string.sos_channel_description)
+            setSound(
+                sound,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 800, 400, 800, 400, 800)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setBypassDnd(true)
+        }
+        manager.createNotificationChannel(channel)
     }
 
     private fun distance(meters: Double): String =
@@ -366,7 +414,8 @@ class LiveShareService : Service() {
         private const val CHANNEL = "live_location"
         private const val NOTIFICATION_ID = 7
         private const val GROUP_CHANNEL = "group_alerts"
-        private const val SOS_CHANNEL = "group_sos"
+        private const val SOS_CHANNEL = "group_sos_alarm"
+        private const val OLD_SOS_CHANNEL = "group_sos"
         private const val END_AFTER_ALL_IN_MS = 2 * 60_000L
 
         /** Group alerts share one id and differ by tag, so each person's alert replaces the last. */

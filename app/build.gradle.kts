@@ -79,6 +79,20 @@ android {
         }
     }
 
+    // Two builds of the same app. privateStore (the one released to the private app store) texts
+    // an SOS by itself when there's no internet, so it declares SEND_SMS. play leaves that
+    // permission out, since Google Play restricts it, and opens the messaging app instead.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("privateStore") {
+            dimension = "distribution"
+            isDefault = true
+        }
+        create("play") {
+            dimension = "distribution"
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

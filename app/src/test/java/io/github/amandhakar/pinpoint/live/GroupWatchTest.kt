@@ -109,7 +109,7 @@ class GroupWatchTest {
     fun aRecentSosIsToldEvenOnTheFirstLook() {
         val watch = GroupWatch("ravi")
         val s = session(listOf(member("lead", base), member("ravi", base))).copy(sos = mapOf("lead" to Sos(north(10.0), now - 60_000)))
-        assertEquals(listOf(GroupEvent.SosSent("lead", "Lead", north(10.0))), watch.update(s, now))
+        assertEquals(listOf(GroupEvent.SosSent("lead", "Lead", north(10.0), now - 60_000)), watch.update(s, now))
         val old = GroupWatch("ravi")
         assertTrue(old.update(s.copy(sos = mapOf("lead" to Sos(base, now - GroupWatch.SOS_FRESH_MS - 1))), now).isEmpty())
     }

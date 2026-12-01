@@ -89,18 +89,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Test
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon testPrivateStoreDebugUnitTest
 
       - name: Build signed APK
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-          ./gradlew --no-daemon assembleRelease \
+          ./gradlew --no-daemon assemblePrivateStoreRelease \
             -PversionName="${{ steps.version.outputs.version }}" \
             -PversionCode="${{ steps.version.outputs.code }}"
           rm "$RUNNER_TEMP/release.jks"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/pinpoint-${{ steps.version.outputs.version }}.apk"
+          # The privateStore build: it can text an SOS by itself. The play build isn't released.
+          cp app/build/outputs/apk/privateStore/release/app-privateStore-release.apk "dist/pinpoint-${{ steps.version.outputs.version }}.apk"
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
