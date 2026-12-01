@@ -51,8 +51,9 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
     the group sees for 30 minutes.
   - **Battery**: everyone sees each other's battery level, and the group is told when someone's
     phone drops to 15% while not charging.
-  - **SOS**: hold the SOS button for 2 seconds to pin where you are for the whole group with an
-    urgent notification. It only alerts the group, not emergency services.
+  - **SOS**: once at least one friend has joined, the sharing card shows a **Hold for SOS**
+    button. Hold it for 2 seconds to pin where you are for the whole group with an urgent
+    notification (a short tap only shows a hint). It only alerts the group, not emergency services.
   - Gap alerts, arrivals and the rest are worked out on each phone from what it already
     receives, and they work with Pinpoint in the background while you share.
 - **Meetup**: plan where to meet without anyone sharing their location. Add where each friend
