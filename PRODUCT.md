@@ -45,8 +45,9 @@ location. It's installed from the private app store
   last stop that ends the group once everyone is in.
 - **Max gap** (500 m to 10 km): a notification when someone drifts too far from the leader.
 - **Regroup** at the leader's stop, **status** lines ("5 min away", "Stuck in traffic"),
-  **battery** levels with a low-battery alert, and **SOS** (hold for 2 seconds) that alerts the
-  group, not emergency services.
+  **battery** levels with a low-battery alert, and **SOS**: once at least one friend has joined,
+  the sharing card has a **Hold for SOS** button; holding it for 2 seconds pins where you are for
+  the group with an urgent notification. It alerts the group, not emergency services.
 - Alerts are worked out on each phone from what it already receives, and keep working with the
   app in the background while you share.
 
