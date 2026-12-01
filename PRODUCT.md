@@ -45,9 +45,13 @@ location. It's installed from the private app store
   last stop that ends the group once everyone is in.
 - **Max gap** (500 m to 10 km): a notification when someone drifts too far from the leader.
 - **Regroup** at the leader's stop, **status** lines ("5 min away", "Stuck in traffic"),
-  **battery** levels with a low-battery alert, and **SOS**: once at least one friend has joined,
-  the sharing card has a **Hold for SOS** button; holding it for 2 seconds pins where you are for
-  the group with an urgent notification. It alerts the group, not emergency services.
+  **battery** levels with a low-battery alert, and **SOS (experimental, off by default)**: once
+  turned on under **SOS (beta)** and at least one friend has joined, the sharing card has a
+  **Hold for SOS** button; holding it for 2 seconds pins where you are for the group with an
+  alarm-style alert, and shows how many of their phones it reached. With no internet it goes out
+  once you're back online, and up to 5 people you pick are texted your location. It alerts the
+  group and those people, never emergency services. A `flags/sos` switch in the database turns
+  it off for everyone. Details in the [README](README.md#experimental-sos).
 - Alerts are worked out on each phone from what it already receives, and keep working with the
   app in the background while you share.
 
@@ -91,7 +95,8 @@ firebase/database.rules.json ── who may read and write a sharing session
 | Search and meetup | Places API (New), Routes API, Android geocoder |
 | Live sharing | Firebase Anonymous Auth and Realtime Database |
 | Package | `io.github.amandhakar.pinpoint`, Android 8.0 (API 26) or newer |
-| CI | GitHub Actions: lint, unit tests and a debug build on every PR and on `main`; signed release workflow |
+| Builds | `privateStore` (released; can text an SOS by itself) and `play` (no `SEND_SMS`) |
+| CI | GitHub Actions: lint, unit tests and debug builds of both on every PR and on `main`; signed release workflow |
 
 ## Setup, build and release
 
@@ -113,6 +118,7 @@ firebase/database.rules.json ── who may read and write a sharing session
 | Foreground location service | Keeping a live share going in the background |
 | Notifications, promoted notifications | Navigation and sharing notifications, Live Updates, group alerts |
 | Internet | Maps, search, routes and sharing |
+| Send SMS (privateStore build only) | Texting your SOS contacts when an SOS can't get through online |
 
 - Nothing is shared until you tap **Start and send code** or **Join and share**; a notification
   with Stop shows while it's on, and it ends by itself when the time runs out.
@@ -120,7 +126,8 @@ firebase/database.rules.json ── who may read and write a sharing session
   deleted.
 - Recent and saved places stay on the phone.
 - Meetup needs nobody's location; distances on the spot cards are straight-line.
-- SOS only reaches the group, never emergency services.
+- SOS only reaches the group and the SOS contacts you picked, never emergency services. SOS
+  contacts are chosen with the contact picker (no contacts permission) and stay on the phone.
 
 ## Known limits
 
@@ -131,6 +138,9 @@ firebase/database.rules.json ── who may read and write a sharing session
   (they cost more).
 - Whether a phone maker's own island shows the Live Updates is up to the phone.
 - Navigation SDK 8.x needs a newer Android Gradle Plugin, so the app stays on 7.9 for now.
+- SOS is experimental. It reaches friends through their sharing service, not a push service, so
+  a phone that stopped Pinpoint in the background gets it late. Texting by itself needs the
+  privateStore build; the play build opens the messaging app instead.
 
 ## Roadmap
 

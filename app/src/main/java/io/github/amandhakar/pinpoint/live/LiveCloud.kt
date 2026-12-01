@@ -103,6 +103,8 @@ data class LiveSession(
     val arrivals: Map<String, Arrival> = emptyMap(),
     val statuses: Map<String, Status> = emptyMap(),
     val sos: Map<String, Sos> = emptyMap(),
+    /** Who confirmed getting each SOS: sender to (their user id to the SOS's time). */
+    val sosSeen: Map<String, Map<String, Long>> = emptyMap(),
 ) {
     /** Who has reached the leader's current stop, in the order they got there. */
     val arrivedInOrder: List<String>
@@ -126,11 +128,14 @@ data class LiveSession(
  * sessions/{code}/arrivals/{uid} = {stopAt, at}: when they reached the leader's stop
  * sessions/{code}/status/{uid} = {text, at}
  * sessions/{code}/sos/{uid} = {lat, lng, at}
+ * sessions/{code}/sosSeen/{sender}/{uid} = the SOS's at: written by each phone that got it
  * sessions/{code}/settings = {maxGapM?}, which only the owner (the group's leader) can write
  *
  * A session is a group: anyone with the code can join, up to [MAX_MEMBERS]. The code is the only
  * way in: nobody can list sessions, and a member can only write their own entries, only until
  * the session expires.
+ *
+ * flags/{name} = false turns an experimental feature off for everyone (set in the Firebase console).
  */
 object LiveCloud {
     private const val TAG = "PinpointLive"
@@ -312,6 +317,60 @@ object LiveCloud {
         })
     }
 
+    /** Confirms to [sender] that this phone ([uid]) got their SOS sent at [at]. */
+    fun ackSos(code: String, uid: String, sender: String, at: Long) {
+        session(code).child("sosSeen").child(sender).child(uid).setValue(at, DatabaseReference.CompletionListener { error, _ ->
+            if (error != null) Log.w(TAG, "Couldn't confirm SOS: ${error.code} ${error.message}")
+        })
+    }
+
+    /**
+     * Checks the database takes SOS confirmations, which rules older than Pinpoint 0.8 refuse, by
+     * writing one to yourself (never counted). [onDone] gets false when it doesn't. Offline, it
+     * answers once the connection is back.
+     */
+    fun checkSosRules(code: String, uid: String, onDone: (Boolean) -> Unit) {
+        session(code).child("sosSeen").child(uid).child(uid).setValue(0, DatabaseReference.CompletionListener { error, _ ->
+            if (error != null) Log.w(TAG, "SOS confirmations refused: ${error.code} ${error.message}")
+            onDone(error == null)
+        })
+    }
+
+    /** Clears the confirmations of your SOS, after you take it back. */
+    fun clearSosSeen(code: String, uid: String) {
+        session(code).child("sosSeen").child(uid).removeValue().addOnFailureListener { Log.w(TAG, "Couldn't clear SOS confirmations", it) }
+    }
+
+    /** Watches whether this phone is connected to the database. Returns a function that stops watching. */
+    fun watchConnected(onChange: (Boolean) -> Unit): () -> Unit {
+        val ref = database().getReference(".info/connected")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) = onChange(snapshot.getValue(Boolean::class.java) == true)
+
+            override fun onCancelled(error: DatabaseError) = Unit
+        }
+        ref.addValueEventListener(listener)
+        return { ref.removeEventListener(listener) }
+    }
+
+    /**
+     * Watches flags/[name]. [onChange] gets its value, or null when it isn't set or can't be read
+     * (rules older than Pinpoint 0.8). Returns a function that stops watching.
+     */
+    fun watchFlag(name: String, onChange: (Boolean?) -> Unit): () -> Unit {
+        val ref = database().getReference("flags").child(name)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) = onChange(snapshot.getValue(Boolean::class.java))
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.w(TAG, "Flag $name can't be read: ${error.message}")
+                onChange(null)
+            }
+        }
+        ref.addValueEventListener(listener)
+        return { ref.removeEventListener(listener) }
+    }
+
     fun clearStop(code: String, uid: String) {
         session(code).child("stops").child(uid).removeValue().addOnFailureListener { Log.w(TAG, "Couldn't clear stop", it) }
     }
@@ -333,6 +392,8 @@ object LiveCloud {
             session(code).updateChildren(mine.associate<String, String, Any?> { "$it/$uid" to null })
         }
         done.addOnFailureListener { Log.w(TAG, "Couldn't leave session", it) }
+        // Separately, so rules older than Pinpoint 0.8 don't refuse the whole leave.
+        if (!isOwner) clearSosSeen(code, uid)
     }
 
     /** Reads a session once. [onResult] gets null when it doesn't exist, has ended or can't be read. */
@@ -424,7 +485,13 @@ object LiveCloud {
             val lng = st.child("lng").getValue(Double::class.java) ?: return@mapNotNull null
             (st.key ?: return@mapNotNull null) to Sos(Point(lat, lng), st.child("at").getValue(Long::class.java) ?: 0L)
         }.toMap()
+        val sosSeen = snapshot.child("sosSeen").children.mapNotNull { sender ->
+            val seen = sender.children.mapNotNull { v ->
+                (v.key ?: return@mapNotNull null) to (v.getValue(Long::class.java) ?: return@mapNotNull null)
+            }.toMap()
+            (sender.key ?: return@mapNotNull null) to seen
+        }.toMap()
         val maxGapM = snapshot.child("settings/maxGapM").getValue(Long::class.java)?.toInt()
-        return LiveSession(code, owner, mode, expiresAt, members, plans, stops, maxGapM, arrivals, statuses, sos)
+        return LiveSession(code, owner, mode, expiresAt, members, plans, stops, maxGapM, arrivals, statuses, sos, sosSeen)
     }
 }

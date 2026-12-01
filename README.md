@@ -51,9 +51,14 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
     the group sees for 30 minutes.
   - **Battery**: everyone sees each other's battery level, and the group is told when someone's
     phone drops to 15% while not charging.
-  - **SOS**: once at least one friend has joined, the sharing card shows a **Hold for SOS**
-    button. Hold it for 2 seconds to pin where you are for the whole group with an urgent
-    notification (a short tap only shows a hint). It only alerts the group, not emergency services.
+  - **SOS (experimental, off by default)**: turn it on under **SOS (beta)** in the sharing card.
+    Once at least one friend has joined, the card shows a **Hold for SOS** button. Hold it for 2
+    seconds to pin where you are for the whole group with an alarm-style alert that sounds even
+    with the ringer on silent (a short tap only shows a hint). You see how many of the group's
+    phones it reached. With no internet it goes out once you're back online, and Pinpoint texts
+    up to 5 people you pick (by itself in the private store build, through your messaging app in
+    a Play build). It only alerts the group and those people, never emergency services. See
+    [Experimental SOS](#experimental-sos).
   - Gap alerts, arrivals and the rest are worked out on each phone from what it already
     receives, and they work with Pinpoint in the background while you share.
 - **Meetup**: plan where to meet without anyone sharing their location. Add where each friend
@@ -141,7 +146,9 @@ button shows while it's on, and it stops by itself when the time runs out.
    their arrival time), stop, arrival, status and SOS, and let only the leader change the
    group's settings or set a last stop. Publish them again whenever this file changes: Pinpoint
    0.7 needs the version with `arrivals`, `status` and `sos`, and says so when starting or
-   joining if the database still has older rules.
+   joining if the database still has older rules. Pinpoint 0.8's SOS needs the version with
+   `sosSeen` and `flags`; with older rules the SOS still reaches the group, but can't show how
+   many phones it reached.
 4. Download `google-services.json` and add its whole contents as the repo secret
    `GOOGLE_SERVICES_JSON`. Never commit the file (git ignores it). Builds without it leave the
    person button out; the Release workflow stops if it's missing.
@@ -149,6 +156,38 @@ button shows while it's on, and it stops by itself when the time runs out.
 Each code is 10 random characters and is the only way into a session. When the person who
 started it stops, the session is deleted. Sessions that end by running out stay in the database
 but can't be read any more; delete old ones in the console if you like.
+
+### Experimental SOS
+
+SOS is behind two switches, so it can be turned off without touching the rest of the app:
+
+- **Your own switch**, off by default: *sharing card → SOS (beta) → Show the SOS button*. Each
+  person turns it on for their own phone. Getting a friend's SOS doesn't need it.
+- **A switch for everyone**: in the Firebase console, *Realtime Database → Data*, add
+  `flags/sos` = `false` to hide the SOS button on every phone (the next time each one opens a
+  group). Delete it, or set `true`, to give it back. With no `flags/sos`, each person's own
+  switch decides.
+
+How it works: the SOS is written to the group's session, and every phone in the group gets it
+through the connection the sharing service already keeps open, then shows it on the SOS
+notification channel (alarm sound and vibration, on the lock screen). Each phone that gets it
+writes a confirmation, so the sender sees "It reached N of M phones". There's no Firebase Cloud
+Messaging push: a friend whose sharing was stopped by the phone only sees it the next time
+Pinpoint opens, within an hour.
+
+With no internet, the database keeps the SOS and sends it the moment the phone is back online.
+If it hasn't got through after 10 seconds:
+
+- **privateStore build** (the one released to the store): texts the SOS contacts by itself, as
+  normal SMS from your phone. It declares `SEND_SMS` and asks for it when you add the first
+  contact.
+- **play build**: doesn't declare `SEND_SMS`, which Google Play restricts. **Text** opens the
+  messaging app with the contacts and your location filled in, for you to send.
+
+SOS contacts are picked with the phone's contact picker (no contacts permission) and stay on
+the phone. On Xiaomi, Redmi and POCO phones, everyone in the group should set *App info →
+Battery saver → No restrictions* and turn on *Autostart*, or alerts can arrive late; the SOS
+dialog links there.
 
 ### Live navigation cost
 
@@ -195,13 +234,19 @@ The workflow finds the latest `vX.Y.Z` tag, runs the tests, builds a signed APK,
 the release. The first release starts from `0.0.0`, so pick **minor** to get `0.1.0`.
 `versionCode` is `major × 1000000 + minor × 1000 + patch`.
 
-The [Android workflow](.github/workflows/android.yml) runs lint, the unit tests and a debug build
-on every pull request and on `main`, and keeps the debug APK as a build artifact.
+The release is the **privateStore** build. There's also a **play** build of the same app
+without the `SEND_SMS` permission (see [Experimental SOS](#experimental-sos)); it isn't released.
+
+The [Android workflow](.github/workflows/android.yml) runs lint, the unit tests and debug builds
+of both on every pull request and on `main`, checks the play build has no SMS permission, and
+keeps the debug APKs as build artifacts.
 
 ## Building locally
 
 Needs JDK 17 and the Android SDK.
 
 ```sh
-./gradlew lintDebug testDebugUnitTest assembleDebug
+./gradlew lintPrivateStoreDebug testPrivateStoreDebugUnitTest assemblePrivateStoreDebug
+# The Play build, without the SMS permission:
+./gradlew assemblePlayDebug
 ```

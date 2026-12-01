@@ -34,14 +34,30 @@ jobs:
       - name: Test scripts
         run: scripts/test-next-version.sh
 
-      - name: Lint, unit tests and debug build
-        run: ./gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug
+      # Both builds: privateStore (the one released) and play (no SEND_SMS permission).
+      - name: Lint, unit tests and debug builds
+        run: ./gradlew --no-daemon lintPrivateStoreDebug lintPlayDebug testPrivateStoreDebugUnitTest assemblePrivateStoreDebug assemblePlayDebug
+
+      # The play build must never ask for SEND_SMS, which Google Play restricts.
+      - name: Check the play build has no SMS permission
+        run: |
+          MANIFEST=app/build/intermediates/merged_manifests/playDebug/processPlayDebugManifest/AndroidManifest.xml
+          [ -f "$MANIFEST" ] || MANIFEST="$(find app/build/intermediates -path '*playDebug*' -name AndroidManifest.xml | head -1)"
+          if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+            echo "::error::Couldn't find the play build's merged manifest."
+            exit 1
+          fi
+          echo "Checking $MANIFEST"
+          if grep -q 'android.permission.SEND_SMS' "$MANIFEST"; then
+            echo "::error::The play build declares SEND_SMS."
+            exit 1
+          fi
 
       # Debug APK signed with a throwaway debug key: for trying a build, never for the store.
       - uses: actions/upload-artifact@v4
         with:
           name: pinpoint-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/*/debug/*.apk
 
       - uses: actions/upload-artifact@v4
         if: failure()

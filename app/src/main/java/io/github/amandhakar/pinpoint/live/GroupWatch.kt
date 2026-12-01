@@ -23,8 +23,8 @@ sealed interface GroupEvent {
     /** Someone's battery is low and they aren't charging. */
     data class BatteryLow(val uid: String, val name: String, val level: Int) : GroupEvent
 
-    /** Someone sent an SOS from [point]. */
-    data class SosSent(val uid: String, val name: String, val point: Point) : GroupEvent
+    /** Someone sent an SOS from [point], at [at]. */
+    data class SosSent(val uid: String, val name: String, val point: Point, val at: Long) : GroupEvent
 
 }
 
@@ -155,7 +155,7 @@ class GroupWatch(private val me: String) {
         session.sos.forEach { (uid, sos) ->
             if (seenSos[uid] != sos.at) {
                 if (uid != me && uid in members && now - sos.at <= SOS_FRESH_MS) {
-                    events += GroupEvent.SosSent(uid, nameOf(uid), sos.point)
+                    events += GroupEvent.SosSent(uid, nameOf(uid), sos.point, sos.at)
                 }
                 seenSos[uid] = sos.at
             }

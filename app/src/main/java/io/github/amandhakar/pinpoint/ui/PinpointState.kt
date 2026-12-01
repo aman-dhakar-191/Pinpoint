@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import com.google.android.gms.maps.model.LatLng
 import io.github.amandhakar.pinpoint.live.LiveGoal
 import io.github.amandhakar.pinpoint.live.Point
+import io.github.amandhakar.pinpoint.live.SosLogic
+import io.github.amandhakar.pinpoint.live.SosContact
+import io.github.amandhakar.pinpoint.live.SosReach
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.SavedKind
@@ -46,6 +49,8 @@ data class LiveUi(
     val myStatus: String? = null,
     /** Whether you have an SOS out. */
     val mySos: Boolean = false,
+    /** How many of the others' phones confirmed getting your SOS, while you have one out. */
+    val mySosReach: SosReach? = null,
     /**
      * On a ride with somewhere to be (anyone heading to a place, or the leader's stop up), Meet
      * halfway gives way to Regroup. Null when nobody has a destination.
@@ -175,6 +180,9 @@ sealed interface LiveDialog {
 
     /** Send a quick status such as "5 min away". */
     data object Status : LiveDialog
+
+    /** The experimental SOS: its switch, whom to text without internet, and battery tips. */
+    data object Sos : LiveDialog
 }
 
 /** What the map screen shows. MainActivity owns it and changes it; the screen only reads it. */
@@ -212,6 +220,29 @@ class PinpointState {
     var liveDialog by mutableStateOf<LiveDialog?>(null)
     var liveBusy by mutableStateOf(false)
     var liveProblem by mutableStateOf<Int?>(null)
+
+    // Experimental SOS
+    /** Your own switch for the SOS button. Off until you turn it on. */
+    var sosOn by mutableStateOf(false)
+    /** flags/sos in the database: false turns SOS off for everyone; null leaves it to [sosOn]. */
+    var sosRemote by mutableStateOf<Boolean?>(null)
+    /** Whom an SOS texts when it can't get through online. */
+    var sosContacts by mutableStateOf<List<SosContact>>(emptyList())
+    /** This build texts by itself (the private store build); otherwise it opens the messaging app. */
+    var sosDirectSms by mutableStateOf(false)
+    var sosSmsAllowed by mutableStateOf(false)
+    /** Whether Android's battery optimisation leaves Pinpoint alone. */
+    var sosBatteryFree by mutableStateOf(true)
+    /** Your SOS is written on this phone but the database hasn't confirmed it yet. */
+    var sosSending by mutableStateOf(false)
+    /** How many people your current SOS was texted to, or null for none. */
+    var sosTexted by mutableStateOf<Int?>(null)
+    /** The database refuses SOS confirmations: its rules are older than this version. */
+    var sosRulesOld by mutableStateOf(false)
+    /** Whether this phone reaches the database right now, or null before it's known. */
+    var online by mutableStateOf<Boolean?>(null)
+
+    val sosEnabled: Boolean get() = SosLogic.enabled(sosOn, sosRemote)
 
     // Meetup planner
     var meetupOpen by mutableStateOf(false)

@@ -64,6 +64,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.live.GroupWatch
+import io.github.amandhakar.pinpoint.live.SosLogic
+import io.github.amandhakar.pinpoint.live.SosContact
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Box
@@ -129,6 +134,22 @@ interface LiveActions {
     /** Says how to send an SOS, after a tap that wasn't held long enough. */
     fun sosHint()
 
+    /** Turns your SOS button on or off. It's experimental and off until you turn it on. */
+    fun setSosOn(on: Boolean)
+
+    /** Picks someone from your contacts to text when an SOS can't get through online. */
+    fun addSosContact()
+    fun removeSosContact(contact: SosContact)
+
+    /** Asks for the SMS permission, so an SOS can text without opening the messaging app. */
+    fun allowSms()
+
+    /** Texts your SOS with your location: by itself where this build can, or through the messaging app. */
+    fun textSos()
+
+    /** Opens Pinpoint's app info, where battery saver and Autostart are. */
+    fun openBatterySettings()
+
     /** Brings the group back together at the leader's stop, as [LiveUi.regroup] says. */
     fun regroup()
 
@@ -153,7 +174,7 @@ private fun clockTime(ms: Long): String {
 /** The card at the top while you're sharing with a group. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LiveCard(live: LiveUi, actions: LiveActions) {
+fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
     val until = clockTime(live.expiresAt)
     val friends = live.friends
     Card(Modifier.fillMaxWidth()) {
@@ -183,8 +204,20 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                 }
             }
             if (live.mySos) {
-                Banner(stringResource(R.string.sos_you_sent), danger = true) {
-                    Button(onClick = actions::cancelSos) { Text(stringResource(R.string.sos_ok)) }
+                val reach = live.mySosReach
+                val sent = when {
+                    state.sosSending && state.online == false -> stringResource(R.string.sos_waiting_signal)
+                    state.sosSending -> stringResource(R.string.sos_sending)
+                    reach != null && reach.of > 0 && !state.sosRulesOld ->
+                        pluralStringResource(R.plurals.sos_reached, reach.of, reach.seen, reach.of)
+                    else -> stringResource(R.string.sos_you_sent)
+                }
+                val texted = state.sosTexted?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.sos_texted_count, it, it) }
+                Banner(listOfNotNull(sent, texted).joinToString(" "), danger = true) {
+                    Row {
+                        TextButton(onClick = actions::textSos) { Text(stringResource(R.string.sos_text)) }
+                        Button(onClick = actions::cancelSos) { Text(stringResource(R.string.sos_ok)) }
+                    }
                 }
             }
             friends.filter { it.sosAt != null }.forEach { friend ->
@@ -290,7 +323,12 @@ fun LiveCard(live: LiveUi, actions: LiveActions) {
                     TextButton(onClick = actions::showQr) { Text(stringResource(R.string.show_qr)) }
                     TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_invite)) }
                 }
-                if (friends.isNotEmpty() && !live.mySos) SosButton(actions)
+                if (state.sosRemote != false) {
+                    TextButton(onClick = { actions.chooseLive(LiveDialog.Sos) }) {
+                        Text(stringResource(if (state.sosOn) R.string.sos_settings else R.string.sos_try))
+                    }
+                }
+                if (friends.isNotEmpty() && !live.mySos && state.sosEnabled) SosButton(actions)
             }
         }
     }
@@ -486,7 +524,86 @@ fun LiveDialogs(state: PinpointState, actions: LiveActions) {
         LiveDialog.AddStop -> AddStopDialog(state, actions)
         LiveDialog.Gap -> state.live?.let { GapDialog(it.maxGapM, actions) }
         LiveDialog.Status -> state.live?.let { StatusDialog(it.myStatus, actions) }
+        LiveDialog.Sos -> SosDialog(state, actions)
     }
+}
+
+/**
+ * The experimental SOS: what it does and doesn't do, its switch, whom to text when there's no
+ * internet, and what everyone should set so the alert gets through.
+ */
+@Composable
+private fun SosDialog(state: PinpointState, actions: LiveActions) {
+    val remoteOff = state.sosRemote == false
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(R.string.sos_title)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(R.string.sos_about))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = state.sosOn,
+                            enabled = !remoteOff,
+                            onValueChange = actions::setSosOn,
+                            role = Role.Switch,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.sos_switch), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = state.sosOn && !remoteOff, onCheckedChange = null, enabled = !remoteOff)
+                }
+                if (remoteOff) {
+                    Text(stringResource(R.string.sos_off_for_everyone), color = MaterialTheme.colorScheme.error)
+                }
+                HorizontalDivider()
+                Text(stringResource(R.string.sos_offline_title), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(if (state.sosDirectSms) R.string.sos_offline_direct else R.string.sos_offline_compose),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                state.sosContacts.forEach { contact ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(contact.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                contact.number,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { actions.removeSosContact(contact) }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.sos_remove_contact, contact.name))
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = actions::addSosContact,
+                    enabled = state.sosContacts.size < SosLogic.MAX_CONTACTS,
+                ) { Text(stringResource(R.string.sos_add_contact)) }
+                if (state.sosDirectSms && state.sosContacts.isNotEmpty() && !state.sosSmsAllowed) {
+                    Text(stringResource(R.string.sos_sms_needed), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = actions::allowSms) { Text(stringResource(R.string.sos_allow_sms)) }
+                }
+                HorizontalDivider()
+                Text(stringResource(R.string.sos_reliable_title), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.sos_reliable_body), style = MaterialTheme.typography.bodyMedium)
+                if (!state.sosBatteryFree) {
+                    Text(stringResource(R.string.sos_battery_restricted), color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = actions::openBatterySettings) { Text(stringResource(R.string.sos_open_app_info)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.done)) }
+        },
+    )
 }
 
 /** Put up a stop: where you are or at the pin, with a reason if you like. */

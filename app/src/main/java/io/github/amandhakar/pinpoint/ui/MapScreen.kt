@@ -152,7 +152,7 @@ fun MapOverlay(
                     )
                 }
                 if (!state.locationCardHidden) LocationCard(state, actions)
-                state.live?.let { LiveCard(it, liveActions) }
+                state.live?.let { LiveCard(it, state, liveActions) }
             }
         }
 

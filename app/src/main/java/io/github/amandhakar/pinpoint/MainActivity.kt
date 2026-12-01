@@ -1,6 +1,7 @@
 package io.github.amandhakar.pinpoint
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -10,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.ViewGroup
@@ -48,6 +51,10 @@ import io.github.amandhakar.pinpoint.live.Point
 import io.github.amandhakar.pinpoint.live.RerouteThrottle
 import io.github.amandhakar.pinpoint.live.RouteLine
 import io.github.amandhakar.pinpoint.live.ShareCode
+import io.github.amandhakar.pinpoint.live.DirectSms
+import io.github.amandhakar.pinpoint.live.SosAcks
+import io.github.amandhakar.pinpoint.live.SosContact
+import io.github.amandhakar.pinpoint.live.SosLogic
 import io.github.amandhakar.pinpoint.live.distanceMeters
 import io.github.amandhakar.pinpoint.live.centroid
 import io.github.amandhakar.pinpoint.location.LocationAccess
@@ -107,6 +114,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
     private val notificationRequest =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val smsRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> state.sosSmsAllowed = allowed }
+    private val contactPick =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) onSosContactPicked(result.data?.data)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -159,6 +172,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.meetupExactTwoWheeler = prefs.getBoolean(KEY_EXACT_TWO_WHEELER, false)
         updateMeetupUsage()
         state.liveAvailable = LiveCloud.available
+        state.sosOn = prefs.getBoolean(KEY_SOS_ON, false)
+        state.sosContacts = SosLogic.decode(prefs.getString(KEY_SOS_CONTACTS, null))
+        state.sosDirectSms = DirectSms.AVAILABLE
+        refreshSosChecks()
         state.savedName = LiveStore.savedName(this)
 
         refreshLocation()
@@ -762,6 +779,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         handler.removeCallbacks(liveExpiry)
         handler.postDelayed(liveExpiry, (live.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
         unwatch = LiveCloud.watch(live.code, onChange = ::onLiveChange, onDenied = { endLive(R.string.live_ended) })
+        watchSosFlagAndConnection()
         publishPlan(force = true)
     }
 
@@ -772,6 +790,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             return
         }
         val uid = LiveCloud.currentUid()
+        confirmSos(session, uid)
         val names = session.members.associate { it.uid to it.name.ifBlank { getString(R.string.your_friend) } }
         val others = session.members.filter { it.uid != uid }.sortedBy { names[it.uid].orEmpty().lowercase() }
         val me = myPoint()
@@ -847,6 +866,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             stops = stops,
             myStatus = uid?.let { session.statuses[it] }?.takeIf { now - it.at <= GroupWatch.STATUS_FRESH_MS }?.text,
             mySos = uid != null && uid in session.sos,
+            mySosReach = uid?.let { SosLogic.reach(session, it) },
             regroup = regroupFor(session, uid, friends.isNotEmpty()),
         )
         map.setSos(
@@ -1033,24 +1053,204 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
     }
 
+    // --- Experimental SOS ----------------------------------------------------------------------
+    //
+    // Behind your own switch (off by default) and flags/sos in the database, which turns it off
+    // for everyone. The SOS goes to the group through the database, as before; each phone that
+    // gets it confirms, so you see "reached N of M". Offline, the database keeps it and sends it
+    // once you're back; meanwhile your SOS contacts are texted (by itself in the private store
+    // build, through the messaging app in the play build).
+
+    private var sosAcks: SosAcks? = null
+    private var unwatchSosFlag: (() -> Unit)? = null
+    private var unwatchConnected: (() -> Unit)? = null
+    /** Where and when your current SOS was sent from, for the text. */
+    private var sosFrom: Pair<Point?, Long>? = null
+    private val sosNotThrough = Runnable { onSosNotThrough() }
+
+    private fun watchSosFlagAndConnection() {
+        unwatchSos()
+        unwatchSosFlag = LiveCloud.watchFlag(SOS_FLAG) { state.sosRemote = it }
+        unwatchConnected = LiveCloud.watchConnected { online ->
+            state.online = online
+            if (!online && state.sosSending) {
+                handler.removeCallbacks(sosNotThrough)
+                handler.post(sosNotThrough)
+            }
+        }
+    }
+
+    private fun unwatchSos() {
+        unwatchSosFlag?.invoke()
+        unwatchSosFlag = null
+        unwatchConnected?.invoke()
+        unwatchConnected = null
+    }
+
+    /** Tells each sender this phone got their SOS, while it's on screen (the sharing service does too). */
+    private fun confirmSos(session: LiveSession, uid: String?) {
+        if (uid == null) return
+        val acks = sosAcks ?: SosAcks(uid).also { sosAcks = it }
+        acks.due(session, System.currentTimeMillis()).forEach { (sender, at) -> LiveCloud.ackSos(session.code, uid, sender, at) }
+    }
+
+    private fun resetSos() {
+        unwatchSos()
+        handler.removeCallbacks(sosNotThrough)
+        sosAcks = null
+        sosFrom = null
+        state.sosSending = false
+        state.sosTexted = null
+        state.sosRulesOld = false
+        state.online = null
+    }
+
+    /** Checks the permissions and battery setting the SOS dialog talks about. */
+    private fun refreshSosChecks() {
+        state.sosSmsAllowed = DirectSms.AVAILABLE && granted(Manifest.permission.SEND_SMS)
+        state.sosBatteryFree = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) ?: true
+    }
+
     override fun sendSos() {
         val live = state.live ?: return
         val uid = LiveCloud.currentUid() ?: return
+        if (!state.sosEnabled) return
         val point = myPoint()
         if (point == null) {
             state.say(R.string.no_location_yet)
             return
         }
-        LiveCloud.writeSos(live.code, uid, point) { ok -> state.say(if (ok) R.string.sos_sent else R.string.live_error_rules) }
+        sosFrom = point to System.currentTimeMillis()
+        state.sosTexted = null
+        state.sosRulesOld = false
+        state.sosSending = true
+        // Offline, the database keeps the SOS and sends it once the connection is back; these
+        // answer then.
+        LiveCloud.writeSos(live.code, uid, point) { ok ->
+            state.sosSending = false
+            handler.removeCallbacks(sosNotThrough)
+            state.say(if (ok) R.string.sos_sent else R.string.live_error_rules)
+        }
+        LiveCloud.checkSosRules(live.code, uid) { ok -> state.sosRulesOld = !ok }
+        handler.removeCallbacks(sosNotThrough)
+        handler.postDelayed(sosNotThrough, if (state.online == false) 0 else SOS_TEXT_AFTER_MS)
+    }
+
+    /**
+     * Your SOS hasn't reached the database yet. Where this build can text by itself and you have
+     * SOS contacts, it texts them now. Otherwise the card offers to text.
+     */
+    private fun onSosNotThrough() {
+        if (!state.sosSending || state.sosTexted != null) return
+        val numbers = state.sosContacts.map { it.number }
+        if (DirectSms.AVAILABLE && numbers.isNotEmpty() && granted(Manifest.permission.SEND_SMS)) {
+            val sent = DirectSms.send(this, numbers, sosText())
+            state.sosTexted = sent
+            state.say(if (sent > 0) R.string.sos_texted_offline else R.string.sos_text_failed)
+        } else {
+            state.say(R.string.sos_offline_text_hint)
+        }
     }
 
     override fun cancelSos() {
         val live = state.live ?: return
         val uid = LiveCloud.currentUid() ?: return
+        handler.removeCallbacks(sosNotThrough)
+        state.sosSending = false
+        state.sosTexted = null
+        sosFrom = null
         LiveCloud.writeSos(live.code, uid, null) { ok -> if (ok) state.say(R.string.sos_cleared) }
+        LiveCloud.clearSosSeen(live.code, uid)
     }
 
     override fun sosHint() = state.say(R.string.sos_hint)
+
+    override fun setSosOn(on: Boolean) {
+        state.sosOn = on
+        prefs.edit().putBoolean(KEY_SOS_ON, on).apply()
+        // Your own SOS needs nothing, but you can only hear a friend's with notifications allowed.
+        if (on) askForNotificationsOnce()
+    }
+
+    override fun addSosContact() {
+        if (state.sosContacts.size >= SosLogic.MAX_CONTACTS) return
+        // The picker hands back just the one number chosen, so Pinpoint needs no contacts permission.
+        try {
+            contactPick.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
+        } catch (e: ActivityNotFoundException) {
+            state.say(R.string.sos_no_contacts_app)
+        }
+    }
+
+    private fun onSosContactPicked(uri: Uri?) {
+        uri ?: return
+        val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
+        val contact = try {
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val number = SosLogic.cleanNumber(cursor.getString(1).orEmpty()) ?: return@use null
+                SosContact(cursor.getString(0)?.takeIf { it.isNotBlank() } ?: number, number)
+            }
+        } catch (e: SecurityException) {
+            null
+        }
+        if (contact == null) {
+            state.say(R.string.sos_contact_unreadable)
+            return
+        }
+        saveSosContacts(SosLogic.add(state.sosContacts, contact))
+        if (DirectSms.AVAILABLE && !granted(Manifest.permission.SEND_SMS)) smsRequest.launch(Manifest.permission.SEND_SMS)
+    }
+
+    override fun removeSosContact(contact: SosContact) = saveSosContacts(state.sosContacts - contact)
+
+    private fun saveSosContacts(contacts: List<SosContact>) {
+        state.sosContacts = contacts
+        prefs.edit().putString(KEY_SOS_CONTACTS, SosLogic.encode(contacts)).apply()
+    }
+
+    override fun allowSms() {
+        if (DirectSms.AVAILABLE) smsRequest.launch(Manifest.permission.SEND_SMS)
+    }
+
+    override fun textSos() {
+        val numbers = state.sosContacts.map { it.number }
+        val text = sosText()
+        if (DirectSms.AVAILABLE && numbers.isNotEmpty()) {
+            if (!granted(Manifest.permission.SEND_SMS)) {
+                smsRequest.launch(Manifest.permission.SEND_SMS)
+                return
+            }
+            val sent = DirectSms.send(this, numbers, text)
+            state.sosTexted = sent
+            state.say(if (sent > 0) R.string.sos_texted else R.string.sos_text_failed)
+            return
+        }
+        // The play build, or nobody set up: the messaging app opens with the text filled in.
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + numbers.joinToString(";")))
+            .putExtra("sms_body", text)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            state.say(R.string.sos_no_sms_app)
+        }
+    }
+
+    /** "SOS from Aman (sent with Pinpoint). I need help. I'm here: <link> at 12:05." */
+    private fun sosText(): String {
+        val name = LiveStore.load(this)?.name?.takeIf { it.isNotBlank() }
+            ?: state.savedName.takeIf { it.isNotBlank() }
+            ?: getString(R.string.sos_text_someone)
+        val (point, at) = sosFrom ?: (myPoint() to System.currentTimeMillis())
+        return if (point != null) getString(R.string.sos_text_message, name, SosLogic.mapsLink(point), clock(at))
+        else getString(R.string.sos_text_message_no_location, name)
+    }
+
+    override fun openBatterySettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
 
     // --- Meetup planner: friends' places, no live sharing ---------------------------------------
 
@@ -1453,6 +1653,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private fun endLive(@StringRes message: Int?, stopService: Boolean = true) {
         unwatch?.invoke()
         unwatch = null
+        resetSos()
         handler.removeCallbacks(liveExpiry)
         val live = state.live
         if (state.liveGoal != null && guide.isGuiding) guide.stop()
@@ -1484,6 +1685,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         super.onResume()
         navigationView.onResume()
         refreshLocation() // They may have changed the permission or location in Settings.
+        refreshSosChecks()
         // Sharing you started is still on, but Android stopped it while Pinpoint was closed.
         val live = state.live
         if (live != null && live.sharing && !LiveShareService.isRunning) LiveShareService.start(this)
@@ -1517,6 +1719,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun onDestroy() {
         unwatch?.invoke()
         unwatch = null
+        unwatchSos()
         handler.removeCallbacksAndMessages(null)
         if (LiveShareService.onStopped == ::onSharingStopped) LiveShareService.onStopped = null
         navigationView.onDestroy()
@@ -1536,6 +1739,14 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         /** How long the travel mode must stay put before meetup routes are fetched for it. */
         const val MODE_SETTLE_MS = 700L
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
+        const val KEY_SOS_ON = "sos_on"
+        const val KEY_SOS_CONTACTS = "sos_contacts"
+
+        /** flags/sos in the database: false turns the experimental SOS off for everyone. */
+        const val SOS_FLAG = "sos"
+
+        /** An SOS the database hasn't confirmed within this long is texted too. */
+        const val SOS_TEXT_AFTER_MS = 10_000L
         const val MY_LOCATION_ZOOM = 16f
         /** Your own route to a meetup spot: Google's blue, like your dot. */
         val YOUR_ROUTE_COLOR = 0xFF1A73E8.toInt()
