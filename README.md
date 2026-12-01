@@ -4,6 +4,17 @@ A map app for Android, built on Google's
 [Navigation SDK](https://developers.google.com/maps/documentation/navigation/android-sdk), which
 also draws the map.
 
+![A dropped pin with Start, friends sharing live with a stop, and the meetup planner](docs/images/screens.jpg)
+
+<p align="center">
+  <img src="docs/images/regroup.gif" alt="Friends heading to the leader's stop until everyone is here" width="300">
+</p>
+
+The pictures are drawn from the app's Compose code and strings on a plain sketch map, not taken
+on a phone (the real app shows Google's map); names, places and distances in them are made up.
+For the full product overview (who it's for, every feature, architecture, permissions and
+privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
+
 - Shows where you are (blue dot, re-center button), asking for location permission.
 - Search for a place, tap a named place on the map, or long-press anywhere to drop a pin. The pin
   shows the place's name, address and distance; **Start** gives turn-by-turn navigation.
