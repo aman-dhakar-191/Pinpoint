@@ -57,5 +57,22 @@
             android:name=".live.LiveShareService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- AI agents: Pinpoint's tools for agent apps (Agent Tools SDK). Answers nothing until AI agents is
+             turned on in Pinpoint, and each agent app must be allowed once. -->
+        <activity
+            android:name=".agent.AgentSettingsActivity"
+            android:label="@string/agent_title"
+            android:exported="false" />
+        <service
+            android:name=".agent.PinpointAgentTools"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.amandhakar.agenttools.TOOL_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="io.github.amandhakar.agenttools.DESCRIPTION"
+                android:value="Find places, get navigation ready, say where you are, text your location" />
+        </service>
     </application>
 </manifest>

@@ -187,12 +187,35 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             LiveStore.load(this)?.let { beginLive(it) }
             if (savedInstanceState == null) handleJoinLink(intent)
         }
+        // Navigation an agent got ready, from its notification. Give the map and location a moment first.
+        if (savedInstanceState == null) handler.postDelayed({ handleAgentNavigate(intent) }, AGENT_NAV_DELAY_MS)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleJoinLink(intent)
+        handleAgentNavigate(intent)
+    }
+
+    /** Starts navigation that an agent got ready (see agent/PinpointAgentTools.kt), once the user tapped its notification. */
+    private fun handleAgentNavigate(intent: Intent?) {
+        if (intent?.action != ACTION_AGENT_NAVIGATE) return
+        val lat = intent.getDoubleExtra(EXTRA_LAT, Double.NaN)
+        val lng = intent.getDoubleExtra(EXTRA_LNG, Double.NaN)
+        intent.action = null // Don't start it again after a rotation or a return to the app.
+        if (lat.isNaN() || lng.isNaN()) return
+        if (state.phase != NavPhase.IDLE) guide.stop()
+        closeSearch()
+        chooseTravelMode(TravelMode.of(intent.getStringExtra(EXTRA_MODE)))
+        val position = LatLng(lat, lng)
+        dropPin(position, intent.getStringExtra(EXTRA_NAME))
+        map.moveTo(position, MY_LOCATION_ZOOM)
+        startNavigation()
+    }
+
+    override fun openAgentSettings() {
+        startActivity(Intent(this, io.github.amandhakar.pinpoint.agent.AgentSettingsActivity::class.java))
     }
 
     // --- Location ---------------------------------------------------------------------------
@@ -1727,8 +1750,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         super.onDestroy()
     }
 
-    private companion object {
-        const val KEY_ASKED_LOCATION = "asked_location"
+    companion object {
+        /** Navigation an agent got ready: [EXTRA_LAT], [EXTRA_LNG], [EXTRA_NAME] and [EXTRA_MODE]. */
+        const val ACTION_AGENT_NAVIGATE = "io.github.amandhakar.pinpoint.AGENT_NAVIGATE"
+        const val EXTRA_LAT = "lat"
+        const val EXTRA_LNG = "lng"
+        const val EXTRA_NAME = "name"
+        const val EXTRA_MODE = "mode"
+        private const val AGENT_NAV_DELAY_MS = 1_200L
+
+        private const val KEY_ASKED_LOCATION = "asked_location"
         const val KEY_TRAVEL_MODE = "travel_mode"
         const val KEY_MEETUP_SPOTS = "meetup_spots"
         const val KEY_MEETUP_ROUTES = "meetup_routes"

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +99,9 @@ interface MapActions {
 
     /** How much of the map the overlay covers at the top and bottom, in pixels. */
     fun overlayInsets(top: Int, bottom: Int)
+
+    /** Opens AI agents (tools for agent apps). */
+    fun openAgentSettings()
 }
 
 /**
@@ -141,7 +145,7 @@ fun MapOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
-                if (hasMapsKey) SearchBar(onClick = actions::openSearch)
+                if (hasMapsKey) SearchBar(onClick = actions::openSearch, onSettings = actions::openAgentSettings)
                 if (hasMapsKey && state.savedPlaces.isNotEmpty() && state.live == null) {
                     SavedShortcuts(state.savedPlaces, actions::showSaved)
                 }
@@ -254,7 +258,7 @@ fun MapOverlay(
 }
 
 @Composable
-private fun SearchBar(onClick: () -> Unit) {
+private fun SearchBar(onClick: () -> Unit, onSettings: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
@@ -269,7 +273,11 @@ private fun SearchBar(onClick: () -> Unit) {
                 stringResource(R.string.search_hint),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.agent_open))
+            }
         }
     }
 }
