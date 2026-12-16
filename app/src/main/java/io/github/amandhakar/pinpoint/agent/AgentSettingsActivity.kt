@@ -1,6 +1,11 @@
 package io.github.amandhakar.pinpoint.agent
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -60,11 +65,41 @@ class AgentSettingsActivity : ComponentActivity() {
                             })
                         }
                         Text(stringResource(R.string.agent_tools_list), style = MaterialTheme.typography.bodyMedium)
+                        BackgroundLocationRow()
                         Text(stringResource(R.string.agent_no_prompt), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedButton(onClick = { AgentTools.openAccessSettings(this@AgentSettingsActivity) }) {
                             Text(stringResource(R.string.agent_apps))
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /** In the private store build only: lets agents read the location while Pinpoint isn't open. */
+    @androidx.compose.runtime.Composable
+    private fun BackgroundLocationRow() {
+        val declared = remember {
+            Build.VERSION.SDK_INT >= 29 && runCatching {
+                packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+                    .requestedPermissions?.contains(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == true
+            }.getOrDefault(false)
+        }
+        if (!declared) return
+        fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        var always by remember { mutableStateOf(granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { always = it }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.agent_bg_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(if (always) R.string.agent_bg_on else R.string.agent_bg_off),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val foreground = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (!always && foreground) {
+                OutlinedButton(onClick = { launcher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }) {
+                    Text(stringResource(R.string.agent_bg_allow))
                 }
             }
         }

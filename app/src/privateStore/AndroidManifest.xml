@@ -5,6 +5,9 @@
          through online. Google Play restricts this permission, so the play build has none and
          opens the messaging app instead. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Only if you allow it in Pinpoint > AI agents: lets an agent read where you are while Pinpoint
+         isn't open. Google Play restricts this permission, so the play build has none. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Texting is optional: phones and tablets without a SIM can still install Pinpoint. -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 </manifest>

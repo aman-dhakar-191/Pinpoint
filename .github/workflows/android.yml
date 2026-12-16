@@ -52,6 +52,14 @@ jobs:
             echo "::error::The play build declares SEND_SMS."
             exit 1
           fi
+          # Background location must not come from Pinpoint's own manifests in the play build (a library
+          # may still declare it, which the merger report shows).
+          REPORT="$(find app/build/outputs/logs -name 'manifest-merger-play-debug-report.txt' | head -1)"
+          if [ -n "$REPORT" ] && grep -A3 'ACCESS_BACKGROUND_LOCATION' "$REPORT" | grep -q 'src/main/AndroidManifest.xml\|src/play/'; then
+            echo "::error::Pinpoint's own manifest declares ACCESS_BACKGROUND_LOCATION in the play build."
+            exit 1
+          fi
+          [ -n "$REPORT" ] && grep -A3 'ACCESS_BACKGROUND_LOCATION' "$REPORT" || true
 
       # Debug APK signed with a throwaway debug key: for trying a build, never for the store.
       - uses: actions/upload-artifact@v4

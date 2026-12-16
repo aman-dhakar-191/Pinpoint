@@ -400,9 +400,13 @@
     <string name="agent_title">AI agents</string>
     <string name="agent_switch">Let AI agent apps use Pinpoint</string>
     <string name="agent_switch_body">Off by default. Each agent app also has to be allowed once, from a notification.</string>
-    <string name="agent_tools_list">Agents can find places, get navigation ready (it starts when you tap the notification), say where you are, and text your location to a number. They can\'t use SOS or the low-battery texts.</string>
+    <string name="agent_tools_list">Agents can find places (your saved ones first), get navigation ready (it starts when you tap the notification), say where you are, and text your location to a number. They can\'t use SOS or the low-battery texts.</string>
     <string name="agent_no_prompt">Pinpoint doesn\'t ask again on the phone before an agent reads or texts your location, so approve those in the agent app.</string>
     <string name="agent_apps">Agent apps and activity</string>
+    <string name="agent_bg_title">Location while Pinpoint is closed</string>
+    <string name="agent_bg_off">Android lets Pinpoint find you only while it\'s open, so an agent asking where you are may get an old position or none. Choose \"Allow all the time\" to fix that.</string>
+    <string name="agent_bg_on">Allowed: agents can find where you are even when Pinpoint isn\'t open. Change it in Android\'s app settings.</string>
+    <string name="agent_bg_allow">Allow location all the time</string>
     <string name="agent_channel">Agent actions</string>
     <string name="agent_nav_title">Navigate to %1$s</string>
     <string name="agent_nav_text">%1$s got this ready (%2$s). Tap to start.</string>
