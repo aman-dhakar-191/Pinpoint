@@ -52,6 +52,10 @@ jobs:
             echo "::error::The play build declares SEND_SMS."
             exit 1
           fi
+          if grep -q 'android.permission.ACCESS_BACKGROUND_LOCATION' "$MANIFEST"; then
+            echo "::error::The play build declares ACCESS_BACKGROUND_LOCATION."
+            exit 1
+          fi
 
       # Debug APK signed with a throwaway debug key: for trying a build, never for the store.
       - uses: actions/upload-artifact@v4
