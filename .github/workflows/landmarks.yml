@@ -1,7 +1,8 @@
 name: Landmarks data
 
 # Builds Tell the driver's offline road landmarks (flyovers, bridges, stations, junctions) for
-# Hyderabad from OpenStreetMap, as an artifact to copy into app/src/main/assets/landmarks/.
+# Hyderabad from OpenStreetMap and commits it to app/src/main/assets/landmarks/ on the branch it
+# ran on. Run it by hand (Actions -> Landmarks data) now and then to refresh the data.
 # The public Overpass servers are often full or broken, so the app ships this file and only asks
 # Overpass for places outside it.
 on:
@@ -10,7 +11,7 @@ on:
     paths: [scripts/build-landmarks.py, .github/workflows/landmarks.yml]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -35,7 +36,13 @@ jobs:
           mkdir -p out
           python scripts/build-landmarks.py hyderabad.osm.pbf out/hyderabad.json --bbox 17.20,78.20,17.65,78.75 --name Hyderabad
           ls -la out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: landmarks
-          path: out/
+      - name: Commit to this branch
+        run: |
+          mkdir -p app/src/main/assets/landmarks
+          cp out/hyderabad.json app/src/main/assets/landmarks/hyderabad.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/landmarks/hyderabad.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Refresh Hyderabad road landmarks from OpenStreetMap"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

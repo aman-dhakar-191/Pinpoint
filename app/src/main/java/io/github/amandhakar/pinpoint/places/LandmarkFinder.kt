@@ -45,7 +45,11 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         val center = Landmarks.cellCenter(dest)
         val gaps = mutableSetOf<LandmarkGap>()
 
-        val osmJob: Deferred<List<Landmark>?> = cache.get(context, key, OSM)?.let { CompletableDeferred<List<Landmark>?>(it) }
+        // Road landmarks come from the copy built into the app where it covers the destination, so they don't
+        // depend on the public Overpass servers, which are often full. Elsewhere, from Overpass.
+        val bundled = bundledNear(dest)
+        val osmJob: Deferred<List<Landmark>?> = bundled?.let { CompletableDeferred<List<Landmark>?>(it) }
+            ?: cache.get(context, key, OSM)?.let { CompletableDeferred<List<Landmark>?>(it) }
             ?: background.async { fetchOsm(center)?.also { cache.put(context, key, OSM, it) } }
 
         val cachedGoogle = cache.get(context, key, GOOGLE)
@@ -108,6 +112,17 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
 
     fun removeOwn(dest: Point) = memory.removeOwn(context, dest)
 
+    /** Road landmarks within the search radius of [dest] from the built-in city file, or null when no file covers it. */
+    private fun bundledNear(dest: Point): List<Landmark>? {
+        val city = bundledCities(context).firstOrNull { it.covers(dest) } ?: return null
+        val reach = Landmarks.MAX_DISTANCE_M + 50
+        return city.landmarks.filter { l ->
+            // A cheap box check first: a degree of latitude is about 111 km.
+            kotlin.math.abs(l.point.lat - dest.lat) < 0.05 && kotlin.math.abs(l.point.lng - dest.lng) < 0.05 &&
+                distanceMeters(Landmarks.nearestPoint(l, dest), dest) <= reach
+        }
+    }
+
     private fun spendGoogle(): Boolean {
         val prefs = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
         val today = java.time.LocalDate.now().toString()
@@ -169,7 +184,7 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             connection.doOutput = true
             connection.outputStream.use { it.write(("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray()) }
             val code = connection.responseCode
-            if (code == 429 || code == 504) throw Busy("HTTP $code")
+            if (code == 429 || code == 502 || code == 503 || code == 504) throw Busy("HTTP $code")
             if (code !in 200..299) {
                 val why = plain(connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
                 throw IOException("HTTP $code $why".trim())
@@ -207,6 +222,29 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             get() = osmProblems.entries.joinToString("; ") { "${it.key}: ${it.value}" }.ifEmpty { null }
         private val cache = LandmarkCache()
         private val memory = LandmarkMemory()
+
+        /** A city's road landmarks built into the app (app/src/main/assets/landmarks, made by scripts/build-landmarks.py). */
+        private class City(val south: Double, val west: Double, val north: Double, val east: Double, val landmarks: List<Landmark>) {
+            fun covers(p: Point) = p.lat in south..north && p.lng in west..east
+        }
+
+        @Volatile private var cities: List<City>? = null
+
+        /** Read once, on first use (about a second for a big city), then kept in memory. */
+        @Synchronized
+        private fun bundledCities(context: Context): List<City> {
+            cities?.let { return it }
+            val files = runCatching { context.assets.list("landmarks")?.toList() }.getOrNull().orEmpty().filter { it.endsWith(".json") }
+            val read = files.mapNotNull { file ->
+                runCatching {
+                    val text = context.assets.open("landmarks/$file").bufferedReader().use { it.readText() }
+                    val box = JSONObject(text).getJSONArray("bbox")
+                    City(box.getDouble(0), box.getDouble(1), box.getDouble(2), box.getDouble(3), Landmarks.parseOverpass(text))
+                }.onFailure { Log.w(TAG, "Couldn't read landmarks/$file", it) }.getOrNull()
+            }
+            cities = read
+            return read
+        }
 
         /** Used today out of the daily cap, for the settings screen. */
         fun googleUsedToday(context: Context): Int {

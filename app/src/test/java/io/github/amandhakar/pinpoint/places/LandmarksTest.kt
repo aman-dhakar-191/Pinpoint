@@ -106,11 +106,24 @@ class LandmarksTest {
     fun cutsAdvertsOffGoogleNames() {
         assertEquals("RNC Hospitals", Landmarks.cleanName("RNC Hospitals | Best Hospital in Balanagar Hyderabad"))
         assertEquals("Mythri Theatres – Vimal 70MM", Landmarks.cleanName("Mythri Theatres – Vimal 70MM"))
+        assertEquals("Mythri Theatres", Landmarks.cleanName("Mythri Theatres – Vimal 70MM Balanagar Hyderabad"))
         assertEquals("| odd", Landmarks.cleanName("| odd"))
+        assertEquals("Westin Hospitals (SRM)", Landmarks.cleanName("Westin Hospitals (SRM) - Best MultiSpeciality Hospital in Madhapur, Hyderabad"))
+        assertEquals("Resonance College", Landmarks.cleanName("Resonance College - Kakatiya 2 Boys Campus, Madhapur"))
+        assertEquals("Hi-Tech City", Landmarks.cleanName("Hi-Tech City"))
         // Names cached before they were cut are cut when read.
         val old = org.json.JSONArray().put(org.json.JSONObject().put("n", "MAA ENT Hospitals | Balanagar").put("k", "hospital")
             .put("lat", 17.4647).put("lng", 78.4501).put("s", "google"))
         assertEquals("MAA ENT Hospitals", Landmarks.fromJson(old).single().name)
+    }
+
+    @Test
+    fun aCloseKnownPlaceBeatsAFamousFarOne() {
+        // Like Madhapur: a college next door against a big theatre at the edge of the search.
+        val college = Landmark("Resonance College", LandmarkKind.COLLEGE, Point(17.4705, 78.4440), LandmarkSource.GOOGLE, reviews = 98)
+        val theatre = Landmark("BR Hitech Theatre", LandmarkKind.THEATRE, Point(17.4660, 78.4440), LandmarkSource.GOOGLE, reviews = 16494)
+        val ranked = Landmarks.rank(listOf(college, theatre), dest, "PG", from = null)
+        assertEquals("Resonance College", ranked.first().landmark.name)
     }
 
     @Test
