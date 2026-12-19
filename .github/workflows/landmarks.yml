@@ -18,11 +18,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Tools
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q osmium-tool
-          pip install osmium==4.0.2
+          python -m pip install --only-binary=:all: osmium
       - name: Download southern India from Geofabrik
         run: curl -fsSL -o south.osm.pbf https://download.geofabrik.de/asia/india/southern-zone-latest.osm.pbf
       - name: Cut out Hyderabad
@@ -30,7 +33,7 @@ jobs:
       - name: Build landmarks
         run: |
           mkdir -p out
-          python3 scripts/build-landmarks.py hyderabad.osm.pbf out/hyderabad.json --bbox 17.20,78.20,17.65,78.75 --name Hyderabad
+          python scripts/build-landmarks.py hyderabad.osm.pbf out/hyderabad.json --bbox 17.20,78.20,17.65,78.75 --name Hyderabad
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
