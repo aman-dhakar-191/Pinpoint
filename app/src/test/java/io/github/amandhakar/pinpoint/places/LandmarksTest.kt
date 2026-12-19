@@ -91,7 +91,7 @@ class LandmarksTest {
         val found = Landmarks.parseOverpass(overpass) + Landmarks.parseGoogle(google)
         val marked = Landmark("Ratnadeep", LandmarkKind.OTHER, Point(17.4700, 78.4452), LandmarkSource.MARKED)
         val saved = Landmark("Cult Gym", LandmarkKind.OTHER, Point(17.4712, 78.4440), LandmarkSource.SAVED)
-        val atDest = Landmark("Maithri", LandmarkKind.OTHER, Point(17.47001, 78.44001), LandmarkSource.SAVED)
+        val atDest = Landmark("Maithri", LandmarkKind.OTHER, Point(17.47001, 78.44401), LandmarkSource.SAVED)
         val ranked = Landmarks.rank(found, dest, "Maithri Theatre", from = Point(17.4600, 78.4452), own = listOf(saved, marked, atDest))
         assertEquals(listOf("Ratnadeep", "Cult Gym"), ranked.take(2).map { it.landmark.name })
         // The way from your landmark is worked out like any other: coming north, the destination is to the west.
