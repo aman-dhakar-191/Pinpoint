@@ -106,11 +106,24 @@ class LandmarksTest {
     fun cutsAdvertsOffGoogleNames() {
         assertEquals("RNC Hospitals", Landmarks.cleanName("RNC Hospitals | Best Hospital in Balanagar Hyderabad"))
         assertEquals("Mythri Theatres – Vimal 70MM", Landmarks.cleanName("Mythri Theatres – Vimal 70MM"))
+        assertEquals("Mythri Theatres", Landmarks.cleanName("Mythri Theatres – Vimal 70MM Balanagar Hyderabad"))
         assertEquals("| odd", Landmarks.cleanName("| odd"))
+        assertEquals("Westin Hospitals (SRM)", Landmarks.cleanName("Westin Hospitals (SRM) - Best MultiSpeciality Hospital in Madhapur, Hyderabad"))
+        assertEquals("Resonance College", Landmarks.cleanName("Resonance College - Kakatiya 2 Boys Campus, Madhapur"))
+        assertEquals("Hi-Tech City", Landmarks.cleanName("Hi-Tech City"))
         // Names cached before they were cut are cut when read.
         val old = org.json.JSONArray().put(org.json.JSONObject().put("n", "MAA ENT Hospitals | Balanagar").put("k", "hospital")
             .put("lat", 17.4647).put("lng", 78.4501).put("s", "google"))
         assertEquals("MAA ENT Hospitals", Landmarks.fromJson(old).single().name)
+    }
+
+    @Test
+    fun aCloseKnownPlaceBeatsAFamousFarOne() {
+        // Like Madhapur: a college next door against a big theatre at the edge of the search.
+        val college = Landmark("Resonance College", LandmarkKind.COLLEGE, Point(17.4705, 78.4440), LandmarkSource.GOOGLE, reviews = 98)
+        val theatre = Landmark("BR Hitech Theatre", LandmarkKind.THEATRE, Point(17.4660, 78.4440), LandmarkSource.GOOGLE, reviews = 16494)
+        val ranked = Landmarks.rank(listOf(college, theatre), dest, "PG", from = null)
+        assertEquals("Resonance College", ranked.first().landmark.name)
     }
 
     @Test
@@ -177,5 +190,26 @@ class LandmarksTest {
         val center = Landmarks.cellCenter(dest)
         assertTrue(io.github.amandhakar.pinpoint.live.distanceMeters(center, dest) < 170)
         assertNull(LandmarkKind.entries.firstOrNull { it.key == "nope" })
+    }
+
+    /** The Hyderabad file built into the app, read the way the app reads it. */
+    private val hyderabad by lazy {
+        val file = listOf("src/main/assets/landmarks/hyderabad.json", "app/src/main/assets/landmarks/hyderabad.json")
+            .map { java.io.File(it) }.first { it.exists() }
+        Landmarks.parseOverpass(file.readText())
+    }
+
+    @Test
+    fun builtInHyderabadDataFindsTheBalanagarFlyover() {
+        val mythri = Point(17.4637114, 78.4512683)
+        val ranked = Landmarks.rank(hyderabad, mythri, "Mythri Theatres", from = null)
+        assertEquals("Babu Jagjivan Ram Flyover", ranked.first().landmark.name)
+        assertEquals(LandmarkKind.FLYOVER, ranked.first().landmark.kind)
+    }
+
+    @Test
+    fun builtInHyderabadDataCoversMadhapur() {
+        val pg = Point(17.4480848, 78.3899113)
+        assertTrue(Landmarks.rank(hyderabad, pg, "VR Destiny Co-living PG", from = null).isNotEmpty())
     }
 }

@@ -456,7 +456,7 @@
     <string name="driver_gap_google_cap">Today\'s Google lookups are used up, so these are from road data only.</string>
     <string name="driver_gap_google_off">Google places aren\'t available, so these are from road data only.</string>
     <string name="driver_gap_both">Neither Google nor road data answered just now. Try again in a minute.</string>
-    <string name="driver_sources">From Google Places and OpenStreetMap. Your marked landmarks and saved places come first, then the ones you showed a driver, then places with more reviews and flyovers.</string>
+    <string name="driver_sources">From Google Places and © OpenStreetMap contributors. Your marked landmarks and saved places come first, then the ones you showed a driver, then places with more reviews and flyovers.</string>
     <string name="landmark_flyover">Flyover</string>
     <string name="landmark_bridge">Bridge</string>
     <string name="landmark_underpass">Underpass</string>

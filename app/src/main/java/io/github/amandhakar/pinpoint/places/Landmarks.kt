@@ -220,8 +220,15 @@ object Landmarks {
      * Keeps the part before it.
      */
     fun cleanName(name: String): String {
-        val cut = name.split(Regex("""\s*(\|\||\||::)\s*""")).firstOrNull()?.trim().orEmpty()
-        return cut.ifEmpty { name.trim() }
+        var cut = name.split(Regex("""\s*(\|\||\||::)\s*""")).firstOrNull()?.trim().orEmpty().ifEmpty { name.trim() }
+        // "Westin Hospitals (SRM) - Best MultiSpeciality Hospital in Madhapur, Hyderabad": a dash followed by a
+        // long tail or a comma is a description. A short tail is part of the name ("Mythri Theatres – Vimal 70MM").
+        val dash = Regex("""\s+[-–—]\s+""").find(cut)
+        if (dash != null && dash.range.first > 0) {
+            val tail = cut.substring(dash.range.last + 1)
+            if (',' in tail || tail.trim().split(Regex("\\s+")).size >= 3) cut = cut.substring(0, dash.range.first).trim()
+        }
+        return cut
     }
 
     private fun googleKind(types: List<String>): LandmarkKind {
@@ -418,11 +425,18 @@ object Landmarks {
                 else -> 3.0 + typeBonus
             }
         }
-        return base + (if (l.wiki) 0.8 else 0.0) + (if (l.source == LandmarkSource.BOTH) 0.3 else 0.0)
+        // "Madhapur Flyover Link": a road leading to the flyover, which drivers know less well than the flyover.
+        val sideRoad = l.shape.isNotEmpty() && SIDE_ROAD.containsMatchIn(l.name)
+        return base + (if (l.wiki) 0.8 else 0.0) + (if (l.source == LandmarkSource.BOTH) 0.3 else 0.0) - (if (sideRoad) 1.0 else 0.0)
     }
 
-    /** Each 200 m away costs as much as ten times fewer reviews. */
-    const val METERS_PER_POINT = 200.0
+    private val SIDE_ROAD = Regex("""\b(link|road|service|approach|ramp|slip)\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Each 150 m away costs as much as ten times fewer reviews, so a landmark next door beats a far one unless
+     * the far one is much better known (a 16,000-review theatre 450 m away loses to a college 50 m away).
+     */
+    const val METERS_PER_POINT = 150.0
 
     /** A landmark the user picked before for somewhere near here. */
     const val PICKED_BONUS = 3.0
