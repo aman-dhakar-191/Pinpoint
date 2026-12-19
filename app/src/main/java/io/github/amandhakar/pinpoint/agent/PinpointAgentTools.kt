@@ -25,7 +25,12 @@ import io.github.amandhakar.pinpoint.live.RouteEta
 import io.github.amandhakar.pinpoint.live.SosLogic
 import io.github.amandhakar.pinpoint.location.LocationFinder
 import io.github.amandhakar.pinpoint.nav.TravelMode
+import io.github.amandhakar.pinpoint.places.DriverLang
+import io.github.amandhakar.pinpoint.places.DriverLine
+import io.github.amandhakar.pinpoint.places.LandmarkFinder
+import io.github.amandhakar.pinpoint.places.LandmarkGap
 import io.github.amandhakar.pinpoint.places.Place
+import io.github.amandhakar.pinpoint.places.RankedLandmark
 import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.PlaceSearch
 import io.github.amandhakar.pinpoint.places.SavedKind
@@ -42,6 +47,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.coroutines.resume
 
 /**
@@ -59,9 +65,12 @@ class PinpointAgentTools : AgentToolService() {
             "OK first. search_place gives place ids, with the user's saved places (Home, Work and others) first; " +
             "list_saved_places lists them all; save_place saves one (a new Home or Work replaces the old one, so ask " +
             "first). Pass a place id to start_navigation or route_eta. route_eta gives travel time and distance " +
-            "without live traffic. Navigation starts when the user taps the notification Pinpoint shows."
+            "without live traffic. landmark_for gives the best-known landmark near a place (flyover, metro station, mall, " +
+            "theatre, temple, junction) and a ready line to tell an auto or cab driver, in English, Telugu and Hindi. " +
+            "Navigation starts when the user taps the notification Pinpoint shows."
 
-    override fun tools(): List<AgentTool> = listOf(whereAmI, searchPlace, listSavedPlaces, savePlace, routeEta, startNavigation, shareMyLocation)
+    override fun tools(): List<AgentTool> =
+        listOf(whereAmI, searchPlace, listSavedPlaces, savePlace, routeEta, landmarkFor, startNavigation, shareMyLocation)
 
     private companion object {
         const val CH_AGENT = "agent_actions"
@@ -387,6 +396,83 @@ class PinpointAgentTools : AgentToolService() {
                 "Pinpoint's Meetup settings). No live traffic." else "No live traffic, so busy hours can take longer."))
     }
 
+    private val landmarkFor = AgentTool(
+        name = "landmark_for",
+        title = "Landmark to tell the driver",
+        description = "The best-known landmark near a destination, for telling an auto, Rapido or cab driver where " +
+            "exactly to go: a flyover, bridge, metro or railway station, mall, theatre, temple or named junction within " +
+            "450 m, with its distance and a ready line such as \"Balanagar Flyover, then 200 m left, Maithri Theatre\" " +
+            "in English, Telugu and Hindi. Give place_id from search_place or list_saved_places, or \"lat,lng\". Left " +
+            "and right assume the rider comes from where the phone is now (or from); without a start it gives a " +
+            "compass direction. Landmarks the user showed a driver before, and their own typed landmark, come first. " +
+            "Data from Google Places (ranked by review count) and OpenStreetMap; it can miss spots drivers know.",
+        inputSchema = schema {
+            string("place_id", "The destination: a place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
+            string("name", "The destination's name, such as \"Maithri Theatre\". Keeps it out of its own landmarks")
+            string("from", "Optional \"lat,lng\" or saved place_id the rider comes from. Default: where the phone is now")
+        },
+        readOnly = true,
+    ) { args ->
+        val id = args.optString("place_id").trim()
+        require(id.isNotEmpty()) { "place_id is empty" }
+        val givenName = args.optString("name").trim().take(80).ifEmpty { null }
+        val fromId = args.optString("from").trim().ifEmpty { null }
+
+        // The destination and the start are found side by side; a missing start only loses left and right.
+        val (target, start) = coroutineScope {
+            val destJob = async { resolveTarget(id, givenName, ROUTE_LOOKUP_MS) }
+            val startJob = async {
+                if (fromId != null) (resolveTarget(fromId, null, ROUTE_LOOKUP_MS) as? Target.Found)?.point
+                else runCatching { currentLocation(LANDMARK_LOCATION_WAIT_MS) }.getOrNull()
+                    ?.let { Point(it.location.latitude, it.location.longitude) }
+            }
+            destJob.await() to startJob.await()
+        }
+        val dest = when (target) {
+            is Target.Found -> target
+            is Target.Problem -> return@AgentTool ToolResult.error(target.message)
+        }
+        val point = dest.point
+        val destName = givenName ?: dest.saved?.place?.name?.takeIf { it.isNotBlank() }
+            ?: withTimeoutOrNull(2_500) { describe(point) }?.name
+        val answer = LandmarkFinder(this, places).find(point, destName, start, LANDMARK_FIND_MS)
+
+        fun optionJson(o: RankedLandmark) = JSONObject()
+            .put("name", o.landmark.name)
+            .put("kind", o.landmark.kind.key)
+            .put("distanceMeters", o.distanceM.roundToInt())
+            .put("way", o.directions.way.name.lowercase(Locale.ROOT))
+            .put("lat", o.near.lat)
+            .put("lng", o.near.lng)
+            .put("source", o.landmark.source.key)
+            .put("reviews", o.landmark.reviews ?: JSONObject.NULL)
+            .put("toldBefore", o.picked)
+            .put("line", DriverLine.build(o, destName, DriverLang.EN))
+
+        val best = answer.options.firstOrNull()
+        val lines = JSONObject()
+        when {
+            answer.own != null -> DriverLang.entries.forEach { lines.put(it.key, DriverLine.own(answer.own, destName)) }
+            best != null -> DriverLang.entries.forEach { lines.put(it.key, DriverLine.build(best, destName, it)) }
+        }
+        val notes = buildList {
+            if (answer.own != null) add("The user typed their own landmark for this place, so the line uses it.")
+            if (best?.directions?.turn == true) add("Left/right assume the rider reaches the landmark from where the phone is now" +
+                (if (fromId != null) " (from)" else "") + ", so check it.")
+            if (best == null && answer.own == null) add("No well-known landmark within 450 m.")
+            if (LandmarkGap.OSM_FAILED in answer.gaps) add("OpenStreetMap (flyovers, bridges, junctions) didn't answer in time; asking again in a minute may find more.")
+            if (LandmarkGap.GOOGLE_CAP in answer.gaps) add("Today's Google landmark searches are used up, so only road data was used.")
+            if (LandmarkGap.GOOGLE_FAILED in answer.gaps || LandmarkGap.GOOGLE_OFF in answer.gaps) add("Google Places didn't answer, so only road data was used.")
+        }
+        ToolResult.json(JSONObject()
+            .put("destination", JSONObject().put("name", destName ?: JSONObject.NULL).put("lat", point.lat).put("lng", point.lng))
+            .put("best", best?.let { optionJson(it) } ?: JSONObject.NULL)
+            .put("yourLandmark", answer.own?.text ?: JSONObject.NULL)
+            .put("lines", lines)
+            .put("others", JSONArray().apply { answer.options.drop(1).forEach { put(optionJson(it)) } })
+            .put("note", if (notes.isEmpty()) JSONObject.NULL else notes.joinToString(" ")))
+    }
+
     private val startNavigation = AgentTool(
         name = "start_navigation",
         title = "Start navigation",
@@ -504,6 +590,9 @@ private const val NOTIFY_SHARE = 7101
 private const val ROUTE_LOCATION_WAIT_MS = 6_000L
 private const val ROUTE_LOOKUP_MS = 6_000L
 private const val ROUTE_WAIT_MS = 9_000L
+/** For landmark_for: a short wait for the start (it only adds left and right), then the searches, under 20 seconds. */
+private const val LANDMARK_LOCATION_WAIT_MS = 4_000L
+private const val LANDMARK_FIND_MS = 10_000L
 /** MainActivity's settings and daily caps, shared so Meetup and agents count against one cap. */
 private const val APP_PREFS = "pinpoint"
 private const val KEY_EXACT_TWO_WHEELER = "meetup_exact_two_wheeler"

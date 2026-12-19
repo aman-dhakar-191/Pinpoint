@@ -11,6 +11,7 @@ import io.github.amandhakar.pinpoint.live.SosLogic
 import io.github.amandhakar.pinpoint.live.SosContact
 import io.github.amandhakar.pinpoint.live.SosReach
 import io.github.amandhakar.pinpoint.location.LocationAccess
+import io.github.amandhakar.pinpoint.places.DriverLang
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
@@ -267,6 +268,12 @@ class PinpointState {
     var savedName by mutableStateOf("")
     /** Following your friend or meeting halfway, rather than navigating to a pin. */
     var liveGoal by mutableStateOf<LiveGoal?>(null)
+
+    /** Tell the driver, while its sheet is open. */
+    var driver by mutableStateOf<DriverUi?>(null)
+    var driverLang by mutableStateOf(DriverLang.EN)
+    /** The line shown full screen, for the driver to read. */
+    var driverBig by mutableStateOf(false)
 
     /** The latest snackbar message. A new one replaces it. */
     var message by mutableStateOf<Message?>(null)

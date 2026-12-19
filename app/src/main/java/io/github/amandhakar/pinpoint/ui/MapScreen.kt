@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -60,6 +61,7 @@ import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.location.formatLatLng
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.live.Point
+import io.github.amandhakar.pinpoint.places.DriverLang
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.SavedKind
@@ -102,6 +104,19 @@ interface MapActions {
 
     /** Opens AI agents (tools for agent apps). */
     fun openAgentSettings()
+
+    /** Tell the driver: finds a well-known landmark near the pin and a line to say. */
+    fun openDriver()
+    fun closeDriver()
+
+    /** Picks option [index], or -1 for the user's own landmark. */
+    fun chooseLandmark(index: Int)
+    fun chooseDriverLang(lang: DriverLang)
+    fun showDriverBig(show: Boolean)
+    fun copyDriverLine()
+    fun speakDriverLine()
+    fun saveOwnLandmark(text: String)
+    fun removeOwnLandmark()
 }
 
 /**
@@ -252,6 +267,7 @@ fun MapOverlay(
         if (guiding) actions.overlayInsets(0, 0) else report()
     }
 
+    state.driver?.let { DriverSheet(it, state, actions) }
     LiveDialogs(state, liveActions)
     if (state.meetupOpen) MeetupSheet(state, meetupActions)
     if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
@@ -429,6 +445,11 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                             Text(stringResource(R.string.start_navigation))
                         }
                     }
+                }
+                TextButton(onClick = actions::openDriver, enabled = !routing, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Filled.Person, contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.driver_open))
                 }
             }
         }

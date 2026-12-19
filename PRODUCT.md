@@ -35,6 +35,15 @@ location. It's installed from the private app store
 - **Live Updates** on Android 16: navigation and live sharing show as a status bar chip; older
   Android shows ordinary ongoing notifications.
 
+### Tell the driver
+- On any pin card: the best-known spot near the destination (flyover, bridge, metro or railway
+  station, mall, theatre, temple, named junction) and a line to read out or show an auto or cab
+  driver, like "Balanagar Flyover, then 200 m left, Maithri Theatre", in English, Telugu or Hindi.
+- **Show big** (full screen for the driver), **Speak** and **Copy**; other nearby landmarks to pick
+  from, and your own typed landmark for a place. The one you show a driver ranks first next time.
+- From Google Places (by review count) and OpenStreetMap (flyovers, junctions, stations, Wikidata
+  links), kept on the phone for 30 days per area. Agents get the same through `landmark_for`.
+
 ### Friends (live location sharing)
 - Share for 15 minutes, 1 hour or 4 hours: send a link or code, or show a QR code to someone
   next to you. Up to 10 people per group, everyone sees everyone.
@@ -124,7 +133,9 @@ firebase/database.rules.json ── who may read and write a sharing session
   with Stop shows while it's on, and it ends by itself when the time runs out.
 - The session code is the only way in. When the person who started it stops, the session is
   deleted.
-- Recent and saved places stay on the phone.
+- Recent and saved places stay on the phone, and so do Tell the driver's own landmarks and the
+  ones you showed a driver. Its searches send Google and the Overpass server the area around the
+  destination, not your location.
 - Meetup needs nobody's location; distances on the spot cards are straight-line.
 - SOS only reaches the group and the SOS contacts you picked, never emergency services. SOS
   contacts are chosen with the contact picker (no contacts permission) and stay on the phone.
@@ -136,6 +147,9 @@ firebase/database.rules.json ── who may read and write a sharing session
   monthly allowance, so the app limits how often it asks.
 - Two-wheeler times in Meetup use car routes unless exact two-wheeler routes are turned on
   (they cost more).
+- Tell the driver ranks by review counts and map tags, a rough stand-in for what drivers know;
+  OpenStreetMap is thinner in side lanes, and left or right is worked out from where you are, so
+  it can be wrong when the route comes from another side.
 - Whether a phone maker's own island shows the Live Updates is up to the phone.
 - Navigation SDK 8.x needs a newer Android Gradle Plugin, so the app stays on 7.9 for now.
 - SOS is experimental. It reaches friends through their sharing service, not a push service, so
