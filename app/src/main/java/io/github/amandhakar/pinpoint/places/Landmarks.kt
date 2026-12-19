@@ -37,6 +37,8 @@ enum class LandmarkKind(val key: String) {
     MOSQUE("mosque"),
     CHURCH("church"),
     HOSPITAL("hospital"),
+    POLICE("police_station"),
+    PETROL("petrol_pump"),
     COLLEGE("college"),
     PARK("park"),
     STADIUM("stadium"),
@@ -57,6 +59,12 @@ enum class LandmarkSource(val key: String) {
 
     /** One the user picked before for a place near here. */
     YOURS("yours"),
+
+    /** One of the user's saved places in Pinpoint. */
+    SAVED("saved"),
+
+    /** One the user marked on the map as a landmark. */
+    MARKED("marked"),
     ;
 
     companion object {
@@ -164,7 +172,7 @@ object Landmarks {
     /** Kinds of place drivers tend to know, as Places API (New) types. */
     val GOOGLE_TYPES = listOf(
         "shopping_mall", "movie_theater", "hindu_temple", "mosque", "church", "subway_station", "train_station",
-        "bus_station", "hospital", "university", "stadium", "tourist_attraction", "park",
+        "bus_station", "hospital", "university", "stadium", "tourist_attraction", "park", "police", "gas_station",
     )
 
     /** Review counts bill as Nearby Search Enterprise (1,000 free a month), so requests are capped and cached. */
@@ -198,13 +206,22 @@ object Landmarks {
                 o.optJSONArray("types")?.let { a -> for (k in 0 until a.length()) add(a.optString(k)) }
             }
             Landmark(
-                name = name,
+                name = cleanName(name),
                 kind = googleKind(types),
                 point = Point(loc.getDouble("latitude"), loc.getDouble("longitude")),
                 source = LandmarkSource.GOOGLE,
                 reviews = if (o.has("userRatingCount")) o.optInt("userRatingCount") else 0,
             )
         }
+    }
+
+    /**
+     * Google names often carry an advert after a bar: "RNC Hospitals | Best Hospital in Balanagar Hyderabad".
+     * Keeps the part before it.
+     */
+    fun cleanName(name: String): String {
+        val cut = name.split(Regex("""\s*(\|\||\||::)\s*""")).firstOrNull()?.trim().orEmpty()
+        return cut.ifEmpty { name.trim() }
     }
 
     private fun googleKind(types: List<String>): LandmarkKind {
@@ -219,6 +236,8 @@ object Landmarks {
                 "mosque" -> return LandmarkKind.MOSQUE
                 "church" -> return LandmarkKind.CHURCH
                 "hospital" -> return LandmarkKind.HOSPITAL
+                "police" -> return LandmarkKind.POLICE
+                "gas_station" -> return LandmarkKind.PETROL
                 "university" -> return LandmarkKind.COLLEGE
                 "stadium" -> return LandmarkKind.STADIUM
                 "park" -> return LandmarkKind.PARK
@@ -241,7 +260,7 @@ object Landmarks {
     fun overpassQuery(center: Point, radiusM: Int = SEARCH_RADIUS_M): String {
         val a = "around:$radiusM,${fmt(center.lat)},${fmt(center.lng)}"
         return """
-            [out:json][timeout:10];
+            [out:json][timeout:25];
             (
               way($a)["highway"]["name"~"flyover|fly over|bridge|ROB|RUB|underpass|skyway",i];
               way($a)["highway"]["bridge:name"];
@@ -249,6 +268,7 @@ object Landmarks {
               nw($a)["public_transport"="station"]["name"];
               nw($a)["amenity"="bus_station"]["name"];
               node($a)["highway"="bus_stop"]["name"];
+              nw($a)["amenity"="police"]["name"];
               node($a)["junction"]["name"];
               node($a)["highway"="traffic_signals"]["name"];
               nw($a)["name"]["wikidata"]["highway"!~"."]["place"!~"."]["boundary"!~"."]["landuse"!~"."];
@@ -338,6 +358,7 @@ object Landmarks {
             }
             tag("amenity") == "bus_station" -> LandmarkKind.BUS_STATION
             highway == "bus_stop" -> LandmarkKind.BUS_STOP
+            tag("amenity") == "police" -> LandmarkKind.POLICE
             tag("junction") != null || highway == "traffic_signals" -> LandmarkKind.JUNCTION
             !wiki -> return null
             tag("amenity") == "cinema" -> LandmarkKind.THEATRE
@@ -372,10 +393,10 @@ object Landmarks {
         val typeBonus = when (l.kind) {
             LandmarkKind.METRO, LandmarkKind.RAIL -> 1.0
             LandmarkKind.MALL -> 0.6
-            LandmarkKind.STADIUM, LandmarkKind.BUS_STATION -> 0.5
+            LandmarkKind.STADIUM, LandmarkKind.BUS_STATION, LandmarkKind.POLICE -> 0.5
             LandmarkKind.THEATRE -> 0.4
             LandmarkKind.TEMPLE, LandmarkKind.MOSQUE, LandmarkKind.CHURCH, LandmarkKind.HOSPITAL, LandmarkKind.ATTRACTION -> 0.3
-            LandmarkKind.COLLEGE -> 0.2
+            LandmarkKind.COLLEGE, LandmarkKind.PETROL -> 0.2
             else -> 0.0
         }
         val base = when {
@@ -401,10 +422,17 @@ object Landmarks {
     /** A landmark the user picked before for somewhere near here. */
     const val PICKED_BONUS = 3.0
 
+    /** One of the user's saved places: they know it, and it's often a spot they already tell drivers. */
+    const val SAVED_BONUS = 3.0
+
+    /** One the user marked on the map as a landmark: it comes first. */
+    const val MARKED_BONUS = 5.0
+
     /**
      * The best landmarks for [dest], best first. [destName] keeps the destination itself out ("Maithri
      * Theatre" isn't a landmark for Maithri Theatre). [from] is where the rider is coming from, for left and
-     * right. [picked] are landmarks the user chose before.
+     * right. [picked] are landmarks the user chose before; [own] are their saved places and the landmarks they
+     * marked on the map (sources [LandmarkSource.SAVED] and [LandmarkSource.MARKED]).
      */
     fun rank(
         found: List<Landmark>,
@@ -412,6 +440,7 @@ object Landmarks {
         destName: String?,
         from: Point?,
         picked: List<Landmark> = emptyList(),
+        own: List<Landmark> = emptyList(),
         max: Int = MAX_OPTIONS,
     ): List<RankedLandmark> {
         val merged = merge(found)
@@ -419,13 +448,23 @@ object Landmarks {
         for (p in picked) {
             if (withPicked.none { sameLandmark(it, p) }) withPicked.add(p.copy(source = LandmarkSource.YOURS))
         }
+        withPicked.addAll(own)
         return withPicked.mapNotNull { l ->
             val near = nearestPoint(l, dest)
             val d = distanceMeters(near, dest)
             if (d > MAX_DISTANCE_M) return@mapNotNull null
-            if (isDestination(l, d, destName)) return@mapNotNull null
-            val wasPicked = picked.any { sameLandmark(it, l) }
-            val score = fame(l) - d / METERS_PER_POINT + (if (wasPicked) PICKED_BONUS else 0.0)
+            val mine = l.source == LandmarkSource.SAVED || l.source == LandmarkSource.MARKED
+            // Your own place on top of the destination is the destination.
+            if (mine && d < 40) return@mapNotNull null
+            if (!mine && isDestination(l, d, destName)) return@mapNotNull null
+            val wasPicked = !mine && picked.any { sameLandmark(it, l) }
+            val bonus = when {
+                l.source == LandmarkSource.MARKED -> MARKED_BONUS
+                l.source == LandmarkSource.SAVED -> SAVED_BONUS
+                wasPicked -> PICKED_BONUS
+                else -> 0.0
+            }
+            val score = fame(l) - d / METERS_PER_POINT + bonus
             RankedLandmark(l, near, d, directions(from, near, dest), score, wasPicked)
         }
             .sortedByDescending { it.score }

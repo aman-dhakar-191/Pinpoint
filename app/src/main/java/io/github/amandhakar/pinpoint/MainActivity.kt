@@ -78,6 +78,7 @@ import io.github.amandhakar.pinpoint.places.SavedPlaces
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.ui.asPin
 import io.github.amandhakar.pinpoint.ui.DriverUi
+import io.github.amandhakar.pinpoint.ui.LandmarkDraft
 import io.github.amandhakar.pinpoint.ui.Friend
 import io.github.amandhakar.pinpoint.ui.LiveActions
 import io.github.amandhakar.pinpoint.ui.LiveDialog
@@ -163,10 +164,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         map = PinpointMap(navigationView)
         map.onLongPress = { position ->
             val pick = state.meetupPick
-            if (pick != null && pick.onMap) addMeetupPerson(pick.name, null, Point(position.latitude, position.longitude))
-            else dropPin(position, name = null)
+            when {
+                state.driverMarking -> pickLandmarkSpot(Point(position.latitude, position.longitude), null)
+                pick != null && pick.onMap -> addMeetupPerson(pick.name, null, Point(position.latitude, position.longitude))
+                else -> dropPin(position, name = null)
+            }
         }
-        map.onPlaceTap = { position, name -> dropPin(position, name) }
+        map.onPlaceTap = { position, name ->
+            if (state.driverMarking) pickLandmarkSpot(Point(position.latitude, position.longitude), name)
+            else dropPin(position, name)
+        }
         guide = Guide(this, this)
         // Guidance started before Android rebuilt this screen is still running: pick it up.
         guide.resume()
@@ -351,6 +358,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun closeDriver() {
         driverJob?.cancel()
+        state.driverMarking = false
+        state.landmarkDraft = null
         state.driver = null
         state.driverBig = false
         tts?.stop()
@@ -421,6 +430,51 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val driver = state.driver ?: return
         landmarks.removeOwn(driver.dest)
         state.driver = driver.copy(own = null, chosen = if (driver.options.isEmpty()) -1 else 0)
+    }
+
+    override fun markLandmarkOnMap() {
+        if (state.driver == null) return
+        state.landmarkDraft = null
+        state.driverMarking = true
+    }
+
+    override fun cancelMarkLandmark() {
+        state.landmarkDraft = null
+        state.driverMarking = false
+    }
+
+    /** A spot picked for a new landmark: ask for its name, suggesting the place's own when there is one. */
+    private fun pickLandmarkSpot(point: Point, name: String?) {
+        state.landmarkDraft = LandmarkDraft(point, name)
+        if (name == null) {
+            search.describe(point) { place ->
+                val draft = state.landmarkDraft ?: return@describe
+                if (draft.point == point && draft.name == null) state.landmarkDraft = draft.copy(name = place?.name?.takeIf { it.isNotBlank() })
+            }
+        }
+    }
+
+    override fun saveMarkedLandmark(name: String) {
+        val draft = state.landmarkDraft ?: return
+        val clean = name.trim().takeIf { it.isNotEmpty() } ?: return
+        landmarks.addMarked(clean, draft.point)
+        state.landmarkDraft = null
+        state.driverMarking = false
+        // Look again, so the new landmark shows with its way to the destination.
+        if (state.driver != null) openDriver()
+    }
+
+    override fun removeMarkedLandmark(index: Int) {
+        val driver = state.driver ?: return
+        val option = driver.options.getOrNull(index) ?: return
+        landmarks.removeMarked(option.landmark)
+        val options = driver.options.filterIndexed { i, _ -> i != index }
+        val chosen = when {
+            driver.chosen == index -> if (driver.own != null || options.isEmpty()) -1 else 0
+            driver.chosen > index -> driver.chosen - 1
+            else -> driver.chosen
+        }
+        state.driver = driver.copy(options = options, chosen = chosen)
     }
 
     /** The landmark the user shows or says to a driver ranks first near here next time. */

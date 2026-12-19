@@ -70,12 +70,39 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         if (googleJob != null && google == null) gaps.add(if (placesOff) LandmarkGap.GOOGLE_OFF else LandmarkGap.GOOGLE_FAILED)
 
         val found = osm.orEmpty() + google.orEmpty()
-        val options = Landmarks.rank(found, dest, destName, from, picked = memory.pickedNear(context, dest))
+        val options = Landmarks.rank(
+            found, dest, destName, from,
+            picked = memory.pickedNear(context, dest),
+            own = memory.markedNear(context, dest) + savedNear(dest),
+        )
         return Answer(options, memory.ownFor(context, dest), gaps)
     }
 
+    /**
+     * The user's saved places near [dest], as landmarks. Home and Work go by the place's own name, since a
+     * driver doesn't know "Home"; other places by the name the user gave them.
+     */
+    private fun savedNear(dest: Point): List<Landmark> = SavedPlaces(context).load().mapNotNull { p ->
+        if (distanceMeters(p.point, dest) > Landmarks.MAX_DISTANCE_M) return@mapNotNull null
+        val name = when (p.kind) {
+            SavedKind.OTHER -> p.label.ifBlank { p.place.name }
+            else -> p.place.name.takeIf { it.isNotBlank() && it != p.label }
+        }?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        Landmark(name, LandmarkKind.OTHER, p.point, LandmarkSource.SAVED)
+    }
+
+    /** Saves a landmark the user marked on the map; it's offered first for any destination near it. */
+    fun addMarked(name: String, point: Point) =
+        memory.addMarked(context, Landmark(name.trim().take(80), LandmarkKind.OTHER, point, LandmarkSource.MARKED))
+
+    fun removeMarked(landmark: Landmark) = memory.removeMarked(context, landmark)
+
     /** Remembers [option] as one the user told a driver, so it ranks first near here next time. */
-    fun rememberPick(option: RankedLandmark) = memory.addPick(context, option.landmark.copy(point = option.near, shape = emptyList()))
+    fun rememberPick(option: RankedLandmark) {
+        // The user's own saved and marked places already come first.
+        if (option.landmark.source == LandmarkSource.SAVED || option.landmark.source == LandmarkSource.MARKED) return
+        memory.addPick(context, option.landmark.copy(point = option.near, shape = emptyList()))
+    }
 
     fun saveOwn(dest: Point, text: String) = memory.setOwn(context, dest, text)
 
@@ -106,12 +133,14 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         for (server in OVERPASS_SERVERS) {
             if (System.currentTimeMillis() < (osmWaitUntil[server] ?: 0L)) continue
             try {
-                return Landmarks.parseOverpass(overpass(server, query))
+                return Landmarks.parseOverpass(overpass(server, query)).also { lastOsmProblem = null }
             } catch (e: Busy) {
                 Log.w(TAG, "$server is busy: ${e.message}")
+                lastOsmProblem = "${URL(server).host}: busy (${e.message})"
                 osmWaitUntil[server] = System.currentTimeMillis() + OSM_BACKOFF_MS
             } catch (e: Exception) {
                 Log.w(TAG, "$server failed", e)
+                lastOsmProblem = "${URL(server).host}: ${e.javaClass.simpleName} ${e.message.orEmpty()}".trim().take(160)
             }
         }
         return null
@@ -124,7 +153,8 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 5_000
-            connection.readTimeout = 9_000
+            // Longer than any caller waits: a slow answer still lands in the cache for the next ask.
+            connection.readTimeout = 30_000
             // Overpass asks apps to say who they are.
             connection.setRequestProperty("User-Agent", "Pinpoint/${BuildConfig.VERSION_NAME} (Android)")
             connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
@@ -132,7 +162,11 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             connection.outputStream.use { it.write(("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray()) }
             val code = connection.responseCode
             if (code == 429 || code == 504) throw Busy("HTTP $code")
-            if (code !in 200..299) throw IOException("HTTP $code")
+            if (code !in 200..299) {
+                val why = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(120)
+                throw IOException("HTTP $code $why".trim())
+            }
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
@@ -157,6 +191,10 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val osmWaitUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
         @Volatile private var placesOff = false
+
+        /** Why the last OpenStreetMap request failed, for agents and the logs. */
+        @Volatile var lastOsmProblem: String? = null
+            private set
         private val cache = LandmarkCache()
         private val memory = LandmarkMemory()
 
@@ -232,6 +270,29 @@ private class LandmarkMemory {
     }
 
     @Synchronized
+    fun markedNear(context: Context, dest: Point): List<Landmark> = marked(context)
+        .filter { distanceMeters(it.point, dest) <= Landmarks.MAX_DISTANCE_M }
+
+    @Synchronized
+    fun addMarked(context: Context, landmark: Landmark) {
+        val others = marked(context).filterNot { distanceMeters(it.point, landmark.point) < 30 }
+        storeMarked(context, (listOf(landmark) + others).take(MAX_MARKED))
+    }
+
+    @Synchronized
+    fun removeMarked(context: Context, landmark: Landmark) {
+        storeMarked(context, marked(context).filterNot { it.name == landmark.name && distanceMeters(it.point, landmark.point) < 30 })
+    }
+
+    private fun marked(context: Context): List<Landmark> =
+        Landmarks.fromJson(runCatching { JSONArray(prefs(context).getString(KEY_MARKED, "[]")) }.getOrNull())
+            .map { it.copy(source = LandmarkSource.MARKED) }
+
+    private fun storeMarked(context: Context, list: List<Landmark>) {
+        prefs(context).edit().putString(KEY_MARKED, Landmarks.toJson(list).toString()).apply()
+    }
+
+    @Synchronized
     fun ownFor(context: Context, dest: Point): OwnLandmark? = owns(context)
         .filter { distanceMeters(it.dest, dest) <= OWN_RADIUS_M }
         .minByOrNull { distanceMeters(it.dest, dest) }
@@ -265,6 +326,8 @@ private class LandmarkMemory {
     private companion object {
         const val KEY_PICKS = "picks"
         const val KEY_OWN = "own"
+        const val KEY_MARKED = "marked"
+        const val MAX_MARKED = 200
         const val MAX_PICKS = 100
         const val MAX_OWN = 100
 

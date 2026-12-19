@@ -274,6 +274,10 @@ class PinpointState {
     var driverLang by mutableStateOf(DriverLang.EN)
     /** The line shown full screen, for the driver to read. */
     var driverBig by mutableStateOf(false)
+    /** Marking a landmark on the map: the sheet steps aside until a spot is picked. */
+    var driverMarking by mutableStateOf(false)
+    /** The spot picked for a new landmark, waiting for its name. */
+    var landmarkDraft by mutableStateOf<LandmarkDraft?>(null)
 
     /** The latest snackbar message. A new one replaces it. */
     var message by mutableStateOf<Message?>(null)
@@ -285,6 +289,9 @@ class PinpointState {
         message = Message(text, messageCount)
     }
 }
+
+/** A spot picked on the map for a new landmark, and the name to suggest for it. */
+data class LandmarkDraft(val point: Point, val name: String?)
 
 /** [id] makes each message new, so the same text can show twice in a row. */
 data class Message(@StringRes val text: Int, val id: Int)

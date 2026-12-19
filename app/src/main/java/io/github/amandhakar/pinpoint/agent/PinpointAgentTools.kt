@@ -404,7 +404,8 @@ class PinpointAgentTools : AgentToolService() {
             "450 m, with its distance and a ready line such as \"Balanagar Flyover, then 200 m left, Maithri Theatre\" " +
             "in English, Telugu and Hindi. Give place_id from search_place or list_saved_places, or \"lat,lng\". Left " +
             "and right assume the rider comes from where the phone is now (or from); without a start it gives a " +
-            "compass direction. Landmarks the user showed a driver before, and their own typed landmark, come first. " +
+            "compass direction. The user's own landmarks come first: ones they marked on the map, their saved places " +
+            "near the destination, ones they showed a driver before, and text they typed for this place. " +
             "Data from Google Places (ranked by review count) and OpenStreetMap; it can miss spots drivers know.",
         inputSchema = schema {
             string("place_id", "The destination: a place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
@@ -460,7 +461,8 @@ class PinpointAgentTools : AgentToolService() {
             if (best?.directions?.turn == true) add("Left/right assume the rider reaches the landmark from where the phone is now" +
                 (if (fromId != null) " (from)" else "") + ", so check it.")
             if (best == null && answer.own == null) add("No well-known landmark within 450 m.")
-            if (LandmarkGap.OSM_FAILED in answer.gaps) add("OpenStreetMap (flyovers, bridges, junctions) didn't answer in time; asking again in a minute may find more.")
+            if (LandmarkGap.OSM_FAILED in answer.gaps) add("OpenStreetMap (flyovers, bridges, junctions) didn't answer in time; asking again in a minute may find more." +
+                (LandmarkFinder.lastOsmProblem?.let { " Last problem: $it." } ?: ""))
             if (LandmarkGap.GOOGLE_CAP in answer.gaps) add("Today's Google landmark searches are used up, so only road data was used.")
             if (LandmarkGap.GOOGLE_FAILED in answer.gaps || LandmarkGap.GOOGLE_OFF in answer.gaps) add("Google Places didn't answer, so only road data was used.")
         }

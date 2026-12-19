@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -99,6 +104,8 @@ fun landmarkKindLabel(kind: LandmarkKind): Int = when (kind) {
     LandmarkKind.MOSQUE -> R.string.landmark_mosque
     LandmarkKind.CHURCH -> R.string.landmark_church
     LandmarkKind.HOSPITAL -> R.string.landmark_hospital
+    LandmarkKind.POLICE -> R.string.landmark_police
+    LandmarkKind.PETROL -> R.string.landmark_petrol
     LandmarkKind.COLLEGE -> R.string.landmark_college
     LandmarkKind.PARK -> R.string.landmark_park
     LandmarkKind.STADIUM -> R.string.landmark_stadium
@@ -207,16 +214,32 @@ private fun DriverBody(driver: DriverUi, state: PinpointState, actions: MapActio
                 )
             }
             driver.options.forEachIndexed { i, option ->
+                val source = option.landmark.source
                 val detail = buildString {
-                    append(stringResource(landmarkKindLabel(option.landmark.kind)))
+                    append(
+                        stringResource(
+                            when (source) {
+                                LandmarkSource.MARKED -> R.string.driver_marked
+                                LandmarkSource.SAVED -> R.string.driver_saved
+                                else -> landmarkKindLabel(option.landmark.kind)
+                            },
+                        ),
+                    )
                     append(" · ")
                     append(distanceText(option.distanceM))
-                    if (option.picked || option.landmark.source == LandmarkSource.YOURS) {
+                    if (option.picked || source == LandmarkSource.YOURS) {
                         append(" · ")
                         append(stringResource(R.string.driver_told_before))
                     }
                 }
-                OptionRow(selected = driver.chosen == i, title = option.landmark.name, detail = detail, onClick = { actions.chooseLandmark(i) })
+                OptionRow(
+                    selected = driver.chosen == i,
+                    title = option.landmark.name,
+                    detail = detail,
+                    onClick = { actions.chooseLandmark(i) },
+                    onRemove = if (source == LandmarkSource.MARKED) ({ actions.removeMarkedLandmark(i) }) else null,
+                    removeLabel = R.string.driver_marked_remove,
+                )
             }
         }
 
@@ -247,7 +270,14 @@ private fun langLabel(lang: DriverLang): Int = when (lang) {
 }
 
 @Composable
-private fun OptionRow(selected: Boolean, title: String, detail: String, onClick: () -> Unit, onRemove: (() -> Unit)? = null) {
+private fun OptionRow(
+    selected: Boolean,
+    title: String,
+    detail: String,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+    @StringRes removeLabel: Int = R.string.driver_own_remove,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -263,7 +293,7 @@ private fun OptionRow(selected: Boolean, title: String, detail: String, onClick:
         }
         if (onRemove != null) {
             IconButton(onClick = onRemove) {
-                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.driver_own_remove))
+                Icon(Icons.Filled.Close, contentDescription = stringResource(removeLabel))
             }
         }
     }
@@ -274,6 +304,12 @@ private fun OwnLandmarkEditor(own: OwnLandmark?, actions: MapActions) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     if (!editing) {
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = actions::markLandmarkOnMap, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Filled.Place, contentDescription = null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.driver_mark))
+        }
         TextButton(
             onClick = {
                 text = own?.text ?: ""
@@ -334,4 +370,57 @@ private fun BigLine(line: String, onClose: () -> Unit) {
             )
         }
     }
+}
+
+/** Shown at the top of the map while the user picks their landmark. */
+@Composable
+fun MarkLandmarkBanner(actions: MapActions) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.driver_mark_banner),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            TextButton(onClick = actions::cancelMarkLandmark) { Text(stringResource(R.string.cancel)) }
+        }
+    }
+}
+
+/** Names the spot the user picked. The name is what the driver hears, so it's theirs to word. */
+@Composable
+fun NameLandmarkDialog(draft: LandmarkDraft, actions: MapActions) {
+    var name by rememberSaveable(draft.point.lat, draft.point.lng) { mutableStateOf(draft.name.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = actions::cancelMarkLandmark,
+        title = { Text(stringResource(R.string.driver_mark_name_title)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.driver_mark_name_body), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(80) },
+                    label = { Text(stringResource(R.string.driver_mark_name_label)) },
+                    placeholder = { Text(stringResource(R.string.driver_mark_name_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { actions.saveMarkedLandmark(name) }, enabled = name.isNotBlank()) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::cancelMarkLandmark) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
