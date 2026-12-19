@@ -39,7 +39,8 @@ class PlaceSearch(private val context: Context) {
     @Volatile private var sessionToken = newToken()
     private var searchCount = 0
 
-    private class PlacesUnavailable(message: String) : IOException(message)
+    /** The key isn't allowed to use this Google API. */
+    class PlacesUnavailable(message: String) : IOException(message)
 
     /** Results for [query], nearest first where known. [onResult] gets null when search failed. */
     fun search(query: String, near: Point?, onResult: (List<Place>?) -> Unit) {
@@ -142,6 +143,13 @@ class PlaceSearch(private val context: Context) {
             main.post { onResult(routes, off) }
         }
     }
+
+    /**
+     * A Places API (New) POST to [path], such as "places:searchNearby", on the calling thread. For
+     * [LandmarkFinder], which runs its own threads. Throws [PlacesUnavailable] when the key isn't allowed.
+     */
+    fun postBlocking(path: String, body: String, fieldMask: String): String =
+        request("POST", "$PLACES/$path", body, fieldMask)
 
     /** A name and address for a spot on the map, or null. */
     fun describe(point: Point, onResult: (Place?) -> Unit) {

@@ -17,7 +17,9 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.speech.tts.TextToSpeech
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -62,7 +64,10 @@ import io.github.amandhakar.pinpoint.location.LocationFinder
 import io.github.amandhakar.pinpoint.location.locationAccess
 import io.github.amandhakar.pinpoint.location.mustUseSettings
 import io.github.amandhakar.pinpoint.nav.Guide
+import io.github.amandhakar.pinpoint.places.DriverLang
+import io.github.amandhakar.pinpoint.places.LandmarkFinder
 import io.github.amandhakar.pinpoint.places.MapLink
+import io.github.amandhakar.pinpoint.places.OwnLandmark
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.PlaceSearch
 import io.github.amandhakar.pinpoint.places.RecentPlaces
@@ -72,6 +77,7 @@ import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.places.SavedPlaces
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.ui.asPin
+import io.github.amandhakar.pinpoint.ui.DriverUi
 import io.github.amandhakar.pinpoint.ui.Friend
 import io.github.amandhakar.pinpoint.ui.LiveActions
 import io.github.amandhakar.pinpoint.ui.LiveDialog
@@ -95,6 +101,10 @@ import io.github.amandhakar.pinpoint.ui.PinpointMap
 import io.github.amandhakar.pinpoint.ui.PinpointState
 import io.github.amandhakar.pinpoint.ui.PinpointTheme
 import java.util.Date
+import java.util.Locale
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions, Guide.Listener {
     private lateinit var navigationView: NavigationView
@@ -167,6 +177,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         saved = SavedPlaces(this)
         state.savedPlaces = saved.load()
         state.travelMode = TravelMode.of(prefs.getString(KEY_TRAVEL_MODE, null))
+        state.driverLang = DriverLang.of(prefs.getString(KEY_DRIVER_LANG, null))
         guide.travelMode = state.travelMode
         state.meetupSpotsOn = prefs.getBoolean(KEY_MEETUP_SPOTS, true)
         state.meetupRoutesOn = prefs.getBoolean(KEY_MEETUP_ROUTES, true)
@@ -306,6 +317,116 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun openAgentSettings() {
         startActivity(Intent(this, io.github.amandhakar.pinpoint.agent.AgentSettingsActivity::class.java))
+    }
+
+    // --- Tell the driver ----------------------------------------------------------------------
+
+    private val landmarks by lazy { LandmarkFinder(this, search) }
+    private var driverJob: Job? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+
+    override fun openDriver() {
+        val pin = state.pin ?: return
+        val dest = Point(pin.latitude, pin.longitude)
+        val saved = Saved.at(state.savedPlaces, dest)
+        // A saved place's own name ("Gym") means nothing to a driver; the place's name does.
+        val name = (saved?.place?.name?.takeIf { it.isNotBlank() } ?: state.pinName)?.takeIf { it.isNotBlank() }
+        state.driverBig = false
+        state.driver = DriverUi(dest = dest, destName = name)
+        driverJob?.cancel()
+        driverJob = lifecycleScope.launch {
+            val answer = landmarks.find(dest, name, myPoint())
+            val current = state.driver ?: return@launch
+            if (current.dest != dest) return@launch
+            state.driver = current.copy(
+                busy = false,
+                options = answer.options,
+                own = answer.own,
+                chosen = if (answer.own != null || answer.options.isEmpty()) -1 else 0,
+                gaps = answer.gaps,
+            )
+        }
+    }
+
+    override fun closeDriver() {
+        driverJob?.cancel()
+        state.driver = null
+        state.driverBig = false
+        tts?.stop()
+    }
+
+    override fun chooseLandmark(index: Int) {
+        val driver = state.driver ?: return
+        if (index < 0 && driver.own == null) return
+        state.driver = driver.copy(chosen = index)
+    }
+
+    override fun chooseDriverLang(lang: DriverLang) {
+        state.driverLang = lang
+        prefs.edit().putString(KEY_DRIVER_LANG, lang.key).apply()
+    }
+
+    override fun showDriverBig(show: Boolean) {
+        state.driverBig = show
+        if (show) rememberTold()
+    }
+
+    override fun copyDriverLine() {
+        val line = state.driver?.line(state.driverLang) ?: return
+        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.driver_title), line))
+        // Android 13 and later confirm a copy themselves.
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.driver_copied, Toast.LENGTH_SHORT).show()
+        rememberTold()
+    }
+
+    override fun speakDriverLine() {
+        val line = state.driver?.line(state.driverLang) ?: return
+        rememberTold()
+        val lang = state.driverLang
+        val speak: () -> Unit = speak@{
+            val engine = tts ?: return@speak
+            val locale = when (lang) {
+                DriverLang.EN -> Locale.forLanguageTag("en-IN")
+                DriverLang.TE -> Locale.forLanguageTag("te-IN")
+                DriverLang.HI -> Locale.forLanguageTag("hi-IN")
+            }
+            if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+                Toast.makeText(this, R.string.driver_no_voice, Toast.LENGTH_LONG).show()
+                return@speak
+            }
+            engine.setSpeechRate(0.9f)
+            engine.speak(line, TextToSpeech.QUEUE_FLUSH, null, "driver-line")
+        }
+        if (tts != null && ttsReady) {
+            speak()
+            return
+        }
+        tts?.shutdown()
+        tts = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) speak() else Toast.makeText(this, R.string.driver_no_voice, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun saveOwnLandmark(text: String) {
+        val driver = state.driver ?: return
+        val clean = text.trim().takeIf { it.isNotEmpty() } ?: return
+        landmarks.saveOwn(driver.dest, clean)
+        state.driver = driver.copy(own = OwnLandmark(clean, driver.dest), chosen = -1)
+    }
+
+    override fun removeOwnLandmark() {
+        val driver = state.driver ?: return
+        landmarks.removeOwn(driver.dest)
+        state.driver = driver.copy(own = null, chosen = if (driver.options.isEmpty()) -1 else 0)
+    }
+
+    /** The landmark the user shows or says to a driver ranks first near here next time. */
+    private fun rememberTold() {
+        val driver = state.driver ?: return
+        if (driver.chosen >= 0) driver.chosenOption?.let { landmarks.rememberPick(it) }
     }
 
     // --- Location ---------------------------------------------------------------------------
@@ -1836,6 +1957,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         unwatchSos()
         handler.removeCallbacksAndMessages(null)
         if (LiveShareService.onStopped == ::onSharingStopped) LiveShareService.onStopped = null
+        tts?.shutdown()
+        tts = null
         navigationView.onDestroy()
         if (isFinishing) guide.release() else guide.detach()
         super.onDestroy()
@@ -1852,6 +1975,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
         private const val KEY_ASKED_LOCATION = "asked_location"
         const val KEY_TRAVEL_MODE = "travel_mode"
+        const val KEY_DRIVER_LANG = "driver_lang"
         const val KEY_MEETUP_SPOTS = "meetup_spots"
         const val KEY_MEETUP_ROUTES = "meetup_routes"
         const val KEY_EXACT_TWO_WHEELER = "meetup_exact_two_wheeler"

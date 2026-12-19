@@ -15,6 +15,13 @@
     <!-- Lets navigation and sharing show as Live Updates (a chip in the status bar) on Android 16. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
+    <!-- Tell the driver's Speak button: Android 11 and later only let apps see a text-to-speech engine they ask for. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

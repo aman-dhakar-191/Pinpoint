@@ -74,10 +74,19 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
   with no spot is searched and the best match opens. Google Maps web links (`maps.google.com`,
   `google.com/maps`, `maps.app.goo.gl`) work too, but Android opens those in Google Maps unless
   you add them under *Android settings → Apps → Pinpoint → Open by default*.
+- **Tell the driver**: on any pin card, for an auto, Rapido or cab driver who asks "where
+  exactly?". Pinpoint finds the best-known spot within 450 m (a flyover, bridge, metro or railway
+  station, mall, theatre, temple or named junction) and a ready line such as *"Balanagar Flyover,
+  then 200 m left, Maithri Theatre"* in English, Telugu or Hindi. **Show big** puts it full screen
+  for the driver to read, **Speak** reads it out (needs a text-to-speech voice for the language),
+  **Copy** copies it. Left and right assume you reach the landmark from where you are now; with no
+  location it says north, east and so on. Up to three other landmarks are listed to pick from,
+  and you can type your own ("Behind Ratnadeep supermarket") for a place. A landmark you show or
+  say to a driver ranks first near there next time. See [Landmarks](#landmarks-tell-the-driver).
 - **AI agents** (off by default, gear in the search bar): agent apps can find places, list and
   save places (`save_place`), get travel time and distance (`route_eta`, no live traffic; it
-  counts against Meetup's 60 routes a day), get navigation ready, say where you are and text your
-  location.
+  counts against Meetup's 60 routes a day), get the landmark and line to tell a driver
+  (`landmark_for`), get navigation ready, say where you are and text your location.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
 - Android 8.0 (API 26) or newer
@@ -129,6 +138,26 @@ travel mode on its card, with no traffic, waypoints or tolls. Two-wheeler routin
 feature (1,000 free), so two-wheeler uses car routes unless you turn on exact two-wheeler routes.
 Answers are kept while the app is open. Enable the Routes API in the Cloud project and add it to
 the key's API restrictions. Without it, the card says so and everything else works.
+
+### Landmarks (Tell the driver)
+
+Two sources, asked side by side:
+
+- **Places Nearby Search** (popular malls, theatres, temples, stations, hospitals, colleges, parks
+  within 650 m), ranked by review count, since a place with 20,000 reviews is one drivers know.
+  It asks for review counts, so it bills as Nearby Search Enterprise like Meetup spots; each phone
+  stops after 20 a day.
+- **OpenStreetMap** through the public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API)
+  (free, no key): flyovers, bridges and underpasses (roads whose name says so, or with a
+  `bridge:name`), metro and railway stations, bus stations and stops, named junctions and
+  signals, and anything linked to Wikidata. Its Telugu and Hindi names are used in those lines.
+
+Each answer covers a grid cell of about 220 m and is kept on the phone for 30 days, so going to
+the same place, or one close by, asks neither again. The public Overpass server limits requests;
+when it says it's busy Pinpoint tries a mirror and leaves it alone for a minute. A landmark
+scores its fame (review count, or a fixed score for a flyover or station, plus a bit for a
+Wikidata link) minus one point per 200 m from the destination; ones you've shown a driver get
+three more. The destination itself is left out by name.
 
 To keep costs down, the Meetup sheet's Settings turn spot suggestions and routes off, and each
 phone stops for the day after 10 spot searches and 60 route requests. As a backstop, set daily

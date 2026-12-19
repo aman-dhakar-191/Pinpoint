@@ -27,6 +27,13 @@ data class DailyQuota(val day: String, val used: Int) {
          */
         const val SPOT_SEARCHES_PER_DAY = 10
 
+        /**
+         * Tell the driver's Google searches also bill as Nearby Search Enterprise. Each covers a
+         * cell of about 220 m and is kept for 30 days, so repeat trips cost nothing. 20 a day plus
+         * Meetup's 10 is at most 900 a month a phone, under the 1,000 free.
+         */
+        const val LANDMARK_SEARCHES_PER_DAY = 20
+
         fun parse(text: String?): DailyQuota {
             val parts = text?.split('|') ?: return DailyQuota("", 0)
             return DailyQuota(parts.getOrElse(0) { "" }, parts.getOrNull(1)?.toIntOrNull() ?: 0)
