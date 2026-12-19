@@ -1,0 +1,38 @@
+name: Landmarks data
+
+# Builds Tell the driver's offline road landmarks (flyovers, bridges, stations, junctions) for
+# Hyderabad from OpenStreetMap, as an artifact to copy into app/src/main/assets/landmarks/.
+# The public Overpass servers are often full or broken, so the app ships this file and only asks
+# Overpass for places outside it.
+on:
+  workflow_dispatch:
+  push:
+    paths: [scripts/build-landmarks.py, .github/workflows/landmarks.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q osmium-tool
+          pip install osmium==4.0.2
+      - name: Download southern India from Geofabrik
+        run: curl -fsSL -o south.osm.pbf https://download.geofabrik.de/asia/india/southern-zone-latest.osm.pbf
+      - name: Cut out Hyderabad
+        run: osmium extract --bbox 78.20,17.20,78.75,17.65 --strategy complete_ways south.osm.pbf -o hyderabad.osm.pbf
+      - name: Build landmarks
+        run: |
+          mkdir -p out
+          python3 scripts/build-landmarks.py hyderabad.osm.pbf out/hyderabad.json --bbox 17.20,78.20,17.65,78.75 --name Hyderabad
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: landmarks
+          path: out/
