@@ -117,6 +117,16 @@ interface MapActions {
     fun speakDriverLine()
     fun saveOwnLandmark(text: String)
     fun removeOwnLandmark()
+
+    /** Steps the sheet aside so the user can long-press their landmark on the map. */
+    fun markLandmarkOnMap()
+    fun cancelMarkLandmark()
+
+    /** Saves the picked spot as a landmark called [name] and goes back to the sheet. */
+    fun saveMarkedLandmark(name: String)
+
+    /** Forgets option [index], one the user marked. */
+    fun removeMarkedLandmark(index: Int)
 }
 
 /**
@@ -141,6 +151,7 @@ fun MapOverlay(
     val guiding = state.phase == NavPhase.GUIDING
     BackHandler(enabled = guiding) { actions.endNavigation() }
     BackHandler(enabled = !guiding && state.pin != null && !state.searching) { actions.clearPin() }
+    BackHandler(enabled = state.driverMarking) { actions.cancelMarkLandmark() }
 
     val topHeight = remember { intArrayOf(0) }
     val bottomHeight = remember { intArrayOf(0) }
@@ -160,6 +171,7 @@ fun MapOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
+                if (state.driverMarking) MarkLandmarkBanner(actions)
                 if (hasMapsKey) SearchBar(onClick = actions::openSearch, onSettings = actions::openAgentSettings)
                 if (hasMapsKey && state.savedPlaces.isNotEmpty() && state.live == null) {
                     SavedShortcuts(state.savedPlaces, actions::showSaved)
@@ -267,7 +279,8 @@ fun MapOverlay(
         if (guiding) actions.overlayInsets(0, 0) else report()
     }
 
-    state.driver?.let { DriverSheet(it, state, actions) }
+    state.driver?.takeIf { !state.driverMarking }?.let { DriverSheet(it, state, actions) }
+    state.landmarkDraft?.let { NameLandmarkDialog(it, actions) }
     LiveDialogs(state, liveActions)
     if (state.meetupOpen) MeetupSheet(state, meetupActions)
     if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)

@@ -87,6 +87,29 @@ class LandmarksTest {
     }
 
     @Test
+    fun yourMarkedLandmarkAndSavedPlacesComeFirst() {
+        val found = Landmarks.parseOverpass(overpass) + Landmarks.parseGoogle(google)
+        val marked = Landmark("Ratnadeep", LandmarkKind.OTHER, Point(17.4700, 78.4452), LandmarkSource.MARKED)
+        val saved = Landmark("Cult Gym", LandmarkKind.OTHER, Point(17.4712, 78.4440), LandmarkSource.SAVED)
+        val atDest = Landmark("Maithri", LandmarkKind.OTHER, Point(17.47001, 78.44001), LandmarkSource.SAVED)
+        val ranked = Landmarks.rank(found, dest, "Maithri Theatre", from = Point(17.4600, 78.4452), own = listOf(saved, marked, atDest))
+        assertEquals(listOf("Ratnadeep", "Cult Gym"), ranked.take(2).map { it.landmark.name })
+        // The way from your landmark is worked out like any other: coming north, the destination is to the west.
+        assertEquals(Way.LEFT, ranked.first().directions.way)
+        assertEquals("Ratnadeep, then 130 m left, Maithri Theatre".replace("130", ranked.first().directions.meters.toString()),
+            DriverLine.build(ranked.first(), "Maithri Theatre", DriverLang.EN))
+        // A saved place on top of the destination is the destination.
+        assertTrue(ranked.none { it.landmark.name == "Maithri" })
+    }
+
+    @Test
+    fun cutsAdvertsOffGoogleNames() {
+        assertEquals("RNC Hospitals", Landmarks.cleanName("RNC Hospitals | Best Hospital in Balanagar Hyderabad"))
+        assertEquals("Mythri Theatres – Vimal 70MM", Landmarks.cleanName("Mythri Theatres – Vimal 70MM"))
+        assertEquals("| odd", Landmarks.cleanName("| odd"))
+    }
+
+    @Test
     fun leftAndRightDependOnWhereYouComeFrom() {
         val near = Point(17.4700, 78.4460)
         // Coming up the flyover from the south, the destination is to the west: left.

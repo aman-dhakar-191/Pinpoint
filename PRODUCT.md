@@ -40,7 +40,8 @@ location. It's installed from the private app store
   station, mall, theatre, temple, named junction) and a line to read out or show an auto or cab
   driver, like "Balanagar Flyover, then 200 m left, Maithri Theatre", in English, Telugu or Hindi.
 - **Show big** (full screen for the driver), **Speak** and **Copy**; other nearby landmarks to pick
-  from, and your own typed landmark for a place. The one you show a driver ranks first next time.
+  from. Mark your own landmark on the map once and it comes first for every place near it; saved
+  places nearby are offered too. The one you show a driver ranks first next time.
 - From Google Places (by review count) and OpenStreetMap (flyovers, junctions, stations, Wikidata
   links), kept on the phone for 30 days per area. Agents get the same through `landmark_for`.
 
