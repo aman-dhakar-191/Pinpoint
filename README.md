@@ -157,6 +157,14 @@ Two sources, asked side by side:
   `bridge:name`), metro and railway stations, bus stations and stops, named junctions and
   signals, and anything linked to Wikidata. Its Telugu and Hindi names are used in those lines.
 
+The public Overpass servers are often full or broken (seen from a phone in December 2026: one at
+capacity, two with a missing database), so for **Hyderabad** the road landmarks ship inside the app
+(`app/src/main/assets/landmarks/hyderabad.json`, about 1,700 landmarks, 0.5 MB) and Overpass is
+only asked about places outside it. The file is built from Geofabrik's OpenStreetMap extract by
+the **Landmarks data** workflow (*Actions → Landmarks data → Run workflow*), which commits it to
+the branch it runs on; run it now and then to pick up map edits. Another city needs its box and
+name added to the workflow. Data © OpenStreetMap contributors, ODbL.
+
 Each answer covers a grid cell of about 220 m and is kept on the phone for 30 days, so going to
 the same place, or one close by, asks neither again. The public Overpass server limits requests;
 when it says it's busy Pinpoint tries a mirror and leaves it alone for a minute. A slow answer

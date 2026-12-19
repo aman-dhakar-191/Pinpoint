@@ -425,8 +425,12 @@ object Landmarks {
                 else -> 3.0 + typeBonus
             }
         }
-        return base + (if (l.wiki) 0.8 else 0.0) + (if (l.source == LandmarkSource.BOTH) 0.3 else 0.0)
+        // "Madhapur Flyover Link": a road leading to the flyover, which drivers know less well than the flyover.
+        val sideRoad = l.shape.isNotEmpty() && SIDE_ROAD.containsMatchIn(l.name)
+        return base + (if (l.wiki) 0.8 else 0.0) + (if (l.source == LandmarkSource.BOTH) 0.3 else 0.0) - (if (sideRoad) 1.0 else 0.0)
     }
+
+    private val SIDE_ROAD = Regex("""\b(link|road|service|approach|ramp|slip)\b""", RegexOption.IGNORE_CASE)
 
     /**
      * Each 150 m away costs as much as ten times fewer reviews, so a landmark next door beats a far one unless

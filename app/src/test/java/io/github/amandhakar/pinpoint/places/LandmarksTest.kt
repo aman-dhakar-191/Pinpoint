@@ -191,4 +191,25 @@ class LandmarksTest {
         assertTrue(io.github.amandhakar.pinpoint.live.distanceMeters(center, dest) < 170)
         assertNull(LandmarkKind.entries.firstOrNull { it.key == "nope" })
     }
+
+    /** The Hyderabad file built into the app, read the way the app reads it. */
+    private val hyderabad by lazy {
+        val file = listOf("src/main/assets/landmarks/hyderabad.json", "app/src/main/assets/landmarks/hyderabad.json")
+            .map { java.io.File(it) }.first { it.exists() }
+        Landmarks.parseOverpass(file.readText())
+    }
+
+    @Test
+    fun builtInHyderabadDataFindsTheBalanagarFlyover() {
+        val mythri = Point(17.4637114, 78.4512683)
+        val ranked = Landmarks.rank(hyderabad, mythri, "Mythri Theatres", from = null)
+        assertEquals("Babu Jagjivan Ram Flyover", ranked.first().landmark.name)
+        assertEquals(LandmarkKind.FLYOVER, ranked.first().landmark.kind)
+    }
+
+    @Test
+    fun builtInHyderabadDataCoversMadhapur() {
+        val pg = Point(17.4480848, 78.3899113)
+        assertTrue(Landmarks.rank(hyderabad, pg, "VR Destiny Co-living PG", from = null).isNotEmpty())
+    }
 }
