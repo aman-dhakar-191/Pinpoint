@@ -69,6 +69,15 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
   spot in their own colour, with their travel time in the card's travel mode. **Go** navigates
   there, **Share** sends it.
 - **Saved places** also show as chips under the search bar: a tap shows the place, Start goes.
+- **Map links**: Pinpoint is in Android's "Open with" list for `geo:` links, like an event's
+  location in Google Calendar. The place opens with its pin card, ready for **Start**; an address
+  with no spot is searched and the best match opens. Google Maps web links (`maps.google.com`,
+  `google.com/maps`, `maps.app.goo.gl`) work too, but Android opens those in Google Maps unless
+  you add them under *Android settings → Apps → Pinpoint → Open by default*.
+- **AI agents** (off by default, gear in the search bar): agent apps can find places, list and
+  save places (`save_place`), get travel time and distance (`route_eta`, no live traffic; it
+  counts against Meetup's 60 routes a day), get navigation ready, say where you are and text your
+  location.
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
 - Android 8.0 (API 26) or newer
