@@ -132,21 +132,29 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         val query = Landmarks.overpassQuery(center)
         for (server in OVERPASS_SERVERS) {
             if (System.currentTimeMillis() < (osmWaitUntil[server] ?: 0L)) continue
+            val host = URL(server).host
             try {
-                return Landmarks.parseOverpass(overpass(server, query)).also { lastOsmProblem = null }
+                val body = overpass(server, query)
+                if (!body.trimStart().startsWith("{")) throw IOException("not JSON: " + plain(body))
+                return Landmarks.parseOverpass(body).also { osmProblems.clear() }
             } catch (e: Busy) {
                 Log.w(TAG, "$server is busy: ${e.message}")
-                lastOsmProblem = "${URL(server).host}: busy (${e.message})"
+                osmProblems[host] = "busy (${e.message})"
                 osmWaitUntil[server] = System.currentTimeMillis() + OSM_BACKOFF_MS
             } catch (e: Exception) {
                 Log.w(TAG, "$server failed", e)
-                lastOsmProblem = "${URL(server).host}: ${e.javaClass.simpleName} ${e.message.orEmpty()}".trim().take(160)
+                osmProblems[host] = "${e.javaClass.simpleName} ${e.message.orEmpty()}".trim().take(220)
             }
         }
         return null
     }
 
     private class Busy(message: String) : IOException(message)
+
+    /** An error page as plain words, for the logs and agents: Overpass explains what it didn't like. */
+    private fun plain(page: String): String =
+        page.replace(Regex("(?s)<head>.*?</head>"), " ").replace(Regex("<[^>]*>"), " ")
+            .replace(Regex("\\s+"), " ").trim().take(200)
 
     private fun overpass(server: String, query: String): String {
         val connection = URL(server).openConnection() as HttpURLConnection
@@ -163,8 +171,7 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             val code = connection.responseCode
             if (code == 429 || code == 504) throw Busy("HTTP $code")
             if (code !in 200..299) {
-                val why = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(120)
+                val why = plain(connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
                 throw IOException("HTTP $code $why".trim())
             }
             return connection.inputStream.bufferedReader().use { it.readText() }
@@ -185,6 +192,7 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         private val OVERPASS_SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter",
         )
 
         /** Searches outlive the screen or the agent call that started them, so a late answer still fills the cache. */
@@ -192,9 +200,11 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         private val osmWaitUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
         @Volatile private var placesOff = false
 
-        /** Why the last OpenStreetMap request failed, for agents and the logs. */
-        @Volatile var lastOsmProblem: String? = null
-            private set
+        private val osmProblems = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /** Why the OpenStreetMap servers last failed, for agents and the logs; null once one answers. */
+        val lastOsmProblem: String?
+            get() = osmProblems.entries.joinToString("; ") { "${it.key}: ${it.value}" }.ifEmpty { null }
         private val cache = LandmarkCache()
         private val memory = LandmarkMemory()
 

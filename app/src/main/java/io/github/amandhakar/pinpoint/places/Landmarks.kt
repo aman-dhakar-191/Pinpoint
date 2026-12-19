@@ -264,14 +264,19 @@ object Landmarks {
             (
               way($a)["highway"]["name"~"flyover|fly over|bridge|ROB|RUB|underpass|skyway",i];
               way($a)["highway"]["bridge:name"];
-              nw($a)["railway"="station"]["name"];
-              nw($a)["public_transport"="station"]["name"];
-              nw($a)["amenity"="bus_station"]["name"];
+              node($a)["railway"="station"]["name"];
+              way($a)["railway"="station"]["name"];
+              node($a)["public_transport"="station"]["name"];
+              way($a)["public_transport"="station"]["name"];
+              node($a)["amenity"="bus_station"]["name"];
+              way($a)["amenity"="bus_station"]["name"];
               node($a)["highway"="bus_stop"]["name"];
-              nw($a)["amenity"="police"]["name"];
+              node($a)["amenity"="police"]["name"];
+              way($a)["amenity"="police"]["name"];
               node($a)["junction"]["name"];
               node($a)["highway"="traffic_signals"]["name"];
-              nw($a)["name"]["wikidata"]["highway"!~"."]["place"!~"."]["boundary"!~"."]["landuse"!~"."];
+              node($a)["name"]["wikidata"][!"highway"][!"place"];
+              way($a)["name"]["wikidata"][!"highway"][!"place"][!"boundary"][!"landuse"];
             );
             out body geom 120;
         """.trimIndent()
@@ -646,7 +651,8 @@ object Landmarks {
         if (a == null) return emptyList()
         return (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null
-            val name = o.optString("n").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            // Older versions cached Google names with their adverts.
+            val name = o.optString("n").takeIf { it.isNotBlank() }?.let { cleanName(it) } ?: return@mapNotNull null
             if (!o.has("lat") || !o.has("lng")) return@mapNotNull null
             val g = o.optJSONArray("g")
             val shape = if (g == null) emptyList() else (0 until g.length() / 2).map { Point(g.getDouble(it * 2), g.getDouble(it * 2 + 1)) }

@@ -107,6 +107,10 @@ class LandmarksTest {
         assertEquals("RNC Hospitals", Landmarks.cleanName("RNC Hospitals | Best Hospital in Balanagar Hyderabad"))
         assertEquals("Mythri Theatres – Vimal 70MM", Landmarks.cleanName("Mythri Theatres – Vimal 70MM"))
         assertEquals("| odd", Landmarks.cleanName("| odd"))
+        // Names cached before they were cut are cut when read.
+        val old = org.json.JSONArray().put(org.json.JSONObject().put("n", "MAA ENT Hospitals | Balanagar").put("k", "hospital")
+            .put("lat", 17.4647).put("lng", 78.4501).put("s", "google"))
+        assertEquals("MAA ENT Hospitals", Landmarks.fromJson(old).single().name)
     }
 
     @Test
