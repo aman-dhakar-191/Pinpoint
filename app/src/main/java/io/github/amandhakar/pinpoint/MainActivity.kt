@@ -433,9 +433,11 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     override fun markLandmarkOnMap() {
-        if (state.driver == null) return
+        val driver = state.driver ?: return
         state.landmarkDraft = null
         state.driverMarking = true
+        // The landmark is near the destination, not near you: show the area around it.
+        map.moveTo(LatLng(driver.dest.lat, driver.dest.lng), LANDMARK_PICK_ZOOM)
     }
 
     override fun cancelMarkLandmark() {
@@ -2026,6 +2028,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val EXTRA_NAME = "name"
         const val EXTRA_MODE = "mode"
         private const val AGENT_NAV_DELAY_MS = 1_200L
+
+        /** About a kilometre across on a phone: the destination with the 450 m around it where landmarks count. */
+        private const val LANDMARK_PICK_ZOOM = 16.5f
 
         private const val KEY_ASKED_LOCATION = "asked_location"
         const val KEY_TRAVEL_MODE = "travel_mode"
