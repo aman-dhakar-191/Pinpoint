@@ -16,16 +16,23 @@ import io.github.amandhakar.agenttools.ToolResult
 import io.github.amandhakar.agenttools.schema
 import io.github.amandhakar.pinpoint.MainActivity
 import io.github.amandhakar.pinpoint.R
+import io.github.amandhakar.pinpoint.live.DailyQuota
 import io.github.amandhakar.pinpoint.live.DirectSms
+import io.github.amandhakar.pinpoint.live.MeetupRoutes
+import io.github.amandhakar.pinpoint.live.PlanRoute
 import io.github.amandhakar.pinpoint.live.Point
+import io.github.amandhakar.pinpoint.live.RouteEta
 import io.github.amandhakar.pinpoint.live.SosLogic
 import io.github.amandhakar.pinpoint.location.LocationFinder
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.places.Place
+import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.PlaceSearch
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.places.SavedPlaces
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -50,10 +57,11 @@ class PinpointAgentTools : AgentToolService() {
         "Find places, start turn-by-turn navigation in Pinpoint, say where the phone is, and text the user's " +
             "location to a number. Pinpoint doesn't ask on the phone before sharing the location, so get the user's " +
             "OK first. search_place gives place ids, with the user's saved places (Home, Work and others) first; " +
-            "list_saved_places lists them all. Pass a place id to start_navigation. Navigation starts when the user " +
-            "taps the notification Pinpoint shows."
+            "list_saved_places lists them all; save_place saves one (a new Home or Work replaces the old one, so ask " +
+            "first). Pass a place id to start_navigation or route_eta. route_eta gives travel time and distance " +
+            "without live traffic. Navigation starts when the user taps the notification Pinpoint shows."
 
-    override fun tools(): List<AgentTool> = listOf(whereAmI, searchPlace, listSavedPlaces, startNavigation, shareMyLocation)
+    override fun tools(): List<AgentTool> = listOf(whereAmI, searchPlace, listSavedPlaces, savePlace, routeEta, startNavigation, shareMyLocation)
 
     private companion object {
         const val CH_AGENT = "agent_actions"
@@ -218,6 +226,167 @@ class PinpointAgentTools : AgentToolService() {
         ToolResult.json(JSONObject().put("places", list))
     }
 
+    /** Where a place_id points: a saved place, "lat,lng", or a search_place result looked up online. */
+    private sealed class Target {
+        class Found(val point: Point, val saved: SavedPlace?) : Target()
+        class Problem(val message: String) : Target()
+    }
+
+    private suspend fun resolveTarget(id: String, name: String?, waitMs: Long): Target {
+        if (id.startsWith(SAVED_PREFIX)) {
+            val saved = SavedPlaces(this).load().firstOrNull { it.id == id.removePrefix(SAVED_PREFIX) }
+                ?: return Target.Problem("That saved place isn't in Pinpoint any more. Use list_saved_places again.")
+            return Target.Found(saved.point, saved)
+        }
+        parseLatLng(id)?.let { return Target.Found(it, null) }
+        val point = withTimeoutOrNull(waitMs) {
+            suspendCancellableCoroutine<Place?> { cont ->
+                places.resolve(Place(name ?: "", null, null, placeId = id)) { if (cont.isActive) cont.resume(it) }
+            }
+        }?.point ?: return Target.Problem("Couldn't find where that place is. Search again and use a place_id from search_place.")
+        return Target.Found(point, null)
+    }
+
+    /** One instance for the newer tools, so their lookups share a thread instead of making one each. */
+    private val places by lazy { PlaceSearch(this) }
+
+    private val savePlace = AgentTool(
+        name = "save_place",
+        title = "Save a place",
+        description = "Saves a place in Pinpoint, as home, work or other, so list_saved_places and search_place find " +
+            "it. Give place_id from search_place (or \"lat,lng\") and a name. A new home or work replaces the one " +
+            "already saved (the result says which), so check list_saved_places and ask the user first. Saving a spot " +
+            "that's already saved renames it or moves it to the new type. Returns the saved place's place_id.",
+        inputSchema = schema {
+            string("place_id", "A place_id from search_place, or \"lat,lng\"", required = true)
+            string("name", "What to call it, such as \"Gym\" or the place's name. Needed for type other")
+            string("type", "home, work or other (default)")
+            string("address", "Optional address to keep with it, such as the one search_place gave")
+        },
+        readOnly = false,
+    ) { args ->
+        val id = args.optString("place_id").trim()
+        require(id.isNotEmpty()) { "place_id is empty" }
+        val typeKey = args.optString("type").trim().lowercase(Locale.ROOT).ifEmpty { "other" }
+        val kind = SavedKind.of(typeKey) ?: throw IllegalArgumentException("type must be home, work or other")
+        val name = args.optString("name").trim().take(Saved.MAX_LABEL).ifEmpty { null }
+        var address = args.optString("address").trim().take(200).ifEmpty { null }
+        val target = when (val t = resolveTarget(id, name, 12_000)) {
+            is Target.Found -> t
+            is Target.Problem -> return@AgentTool ToolResult.error(t.message)
+        }
+        val point = target.point
+        val described = if (name == null || address == null) target.saved?.place ?: describe(point) else null
+        if (address == null) address = target.saved?.place?.address ?: described?.address ?: described?.name?.takeIf { it != name }
+        val label = name ?: target.saved?.label ?: when (kind) {
+            SavedKind.HOME -> "Home"
+            SavedKind.WORK -> "Work"
+            SavedKind.OTHER -> described?.name?.takeIf { it.isNotBlank() }
+                ?: return@AgentTool ToolResult.error("Give a name for this place.")
+        }
+        val store = SavedPlaces(this)
+        val result = Saved.saveAndFind(store.load(), kind, label, Place(label, address, point))
+        val saved = result.saved ?: return@AgentTool ToolResult.error("Pinpoint couldn't save that place.")
+        store.store(result.list)
+        ToolResult.json(JSONObject()
+            .put("saved", savedJson(saved).put("lat", point.lat).put("lng", point.lng))
+            .put("replaced", result.replaced?.let { savedJson(it) } ?: JSONObject.NULL)
+            .put("note", if (result.replaced != null) "This replaced the ${kind.key} saved before." else JSONObject.NULL))
+    }
+
+    private val routeEta = AgentTool(
+        name = "route_eta",
+        title = "Travel time",
+        description = "Travel time and distance by road to a place, from where the phone is now (default) or from a " +
+            "saved place. Give to as a place_id from search_place or list_saved_places, or \"lat,lng\". Uses Google's " +
+            "routes without live traffic, so busy hours can take longer. Two-wheeler times are a car-route estimate " +
+            "unless exact two-wheeler routes is on in Pinpoint's Meetup settings; the result says which.",
+        inputSchema = schema {
+            string("to", "Where to: a place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
+            string("from", "Optional start: a saved place_id or \"lat,lng\". Default: where the phone is now")
+            string("mode", "car (default), two_wheeler or walk")
+        },
+        readOnly = true,
+    ) { args ->
+        val toId = args.optString("to").trim()
+        require(toId.isNotEmpty()) { "to is empty" }
+        val fromId = args.optString("from").trim().ifEmpty { null }
+        val modeKey = args.optString("mode").trim().lowercase(Locale.ROOT).ifEmpty { "car" }
+        val mode = TravelMode.entries.firstOrNull { it.key == modeKey }
+            ?: throw IllegalArgumentException("mode must be car, two_wheeler or walk")
+        if (io.github.amandhakar.pinpoint.BuildConfig.MAPS_API_KEY.isEmpty()) {
+            return@AgentTool ToolResult.error("This Pinpoint build has no Maps key, so it can't work out routes.")
+        }
+        val prefs = getSharedPreferences(APP_PREFS, android.content.Context.MODE_PRIVATE)
+        val exactTwoWheeler = prefs.getBoolean(KEY_EXACT_TWO_WHEELER, false)
+        val apiMode = MeetupRoutes.apiMode(mode, exactTwoWheeler)
+
+        // The start (often a location fix) and the destination are found side by side, to stay under the
+        // bridge's time limit for read-only tools.
+        val (start, dest) = coroutineScope {
+            val startJob = async {
+                if (fromId != null) resolveTarget(fromId, null, ROUTE_LOOKUP_MS).let { t ->
+                    when (t) {
+                        is Target.Found -> t.point to null
+                        is Target.Problem -> throw IllegalArgumentException("from: " + t.message)
+                    }
+                } else currentLocation(ROUTE_LOCATION_WAIT_MS).let { l -> Point(l.location.latitude, l.location.longitude) to l }
+            }
+            val destJob = async { resolveTarget(toId, null, ROUTE_LOOKUP_MS) }
+            startJob.await() to destJob.await()
+        }
+        val to = when (dest) {
+            is Target.Found -> dest
+            is Target.Problem -> return@AgentTool ToolResult.error(dest.message)
+        }
+        val (from, fix) = start
+
+        // Same daily cap as Meetup's routes, so agents can't run past Google's free allowance.
+        val today = java.time.LocalDate.now().toString()
+        val quota = DailyQuota.parse(prefs.getString(KEY_ROUTES_QUOTA, null))
+        if (!quota.allows(today, 1, DailyQuota.ROUTES_PER_DAY)) {
+            return@AgentTool ToolResult.error("Pinpoint has used today's ${DailyQuota.ROUTES_PER_DAY} route lookups. It starts again tomorrow.")
+        }
+        prefs.edit().putString(KEY_ROUTES_QUOTA, quota.spend(today, 1).encode()).apply()
+
+        var off = false
+        val route = withTimeoutOrNull(ROUTE_WAIT_MS) {
+            suspendCancellableCoroutine<PlanRoute?> { cont ->
+                places.routes(listOf(from), to.point, apiMode) { routes, routesOff ->
+                    off = routesOff
+                    if (cont.isActive) cont.resume(routes?.firstOrNull())
+                }
+            }
+        }
+        if (route == null) {
+            return@AgentTool ToolResult.error(
+                if (off) "Pinpoint's Maps key isn't allowed to use Google's Routes API."
+                else "No route found just now. Check the phone's internet, or the places may have no road between them.",
+            )
+        }
+        val arrive = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+            .format(java.util.Date(System.currentTimeMillis() + route.seconds * 1000))
+        val estimate = mode == TravelMode.TWO_WHEELER && apiMode != "TWO_WHEELER"
+        val fromJson = JSONObject().put("lat", from.lat).put("lng", from.lng)
+        if (fix != null) fromJson.put("from", "current location").putFix(fix) else fromJson.put("from", fromId)
+        ToolResult.json(JSONObject()
+            .put("minutes", RouteEta.minutes(route.seconds))
+            .put("duration", RouteEta.durationText(route.seconds))
+            .put("durationSeconds", route.seconds)
+            .put("distanceKm", RouteEta.km(route.meters))
+            .put("distance", RouteEta.distanceText(route.meters))
+            .put("arriveAround", arrive)
+            .put("mode", mode.key)
+            .put("routedAs", apiMode.lowercase(Locale.ROOT))
+            .put("estimate", estimate)
+            .put("liveTraffic", false)
+            .put("start", fromJson)
+            .put("destination", JSONObject().put("lat", to.point.lat).put("lng", to.point.lng)
+                .put("saved", to.saved?.label ?: JSONObject.NULL))
+            .put("note", if (estimate) "Two-wheeler time is estimated from a car route (exact two-wheeler routes is off in " +
+                "Pinpoint's Meetup settings). No live traffic." else "No live traffic, so busy hours can take longer."))
+    }
+
     private val startNavigation = AgentTool(
         name = "start_navigation",
         title = "Start navigation",
@@ -236,15 +405,12 @@ class PinpointAgentTools : AgentToolService() {
         val modeKey = args.optString("mode").trim().lowercase(Locale.ROOT).ifEmpty { "car" }
         val mode = TravelMode.entries.firstOrNull { it.key == modeKey }
             ?: throw IllegalArgumentException("mode must be car, two_wheeler or walk")
-        val savedPlace = id.takeIf { it.startsWith(SAVED_PREFIX) }?.let { sid ->
-            SavedPlaces(this).load().firstOrNull { it.id == sid.removePrefix(SAVED_PREFIX) }
-                ?: return@AgentTool ToolResult.error("That saved place isn't in Pinpoint any more. Use list_saved_places again.")
+        val target = when (val t = resolveTarget(id, name, 15_000)) {
+            is Target.Found -> t
+            is Target.Problem -> return@AgentTool ToolResult.error(t.message)
         }
-        val point = savedPlace?.point ?: parseLatLng(id) ?: withTimeoutOrNull(15_000) {
-            suspendCancellableCoroutine<Place?> { cont ->
-                PlaceSearch(this@PinpointAgentTools).resolve(Place(name ?: "", null, null, placeId = id)) { if (cont.isActive) cont.resume(it) }
-            }
-        }?.point ?: return@AgentTool ToolResult.error("Couldn't find where that place is. Search again and use a place_id from search_place.")
+        val point = target.point
+        val savedPlace = target.saved
         val title = name ?: savedPlace?.label ?: describe(point)?.name ?: "Dropped pin"
 
         val nm = getSystemService(NotificationManager::class.java)
@@ -334,3 +500,11 @@ private const val SAVED_PREFIX = "saved:"
 /** Under the bridge's 20-second limit for read-only tools, with room for the address lookup. */
 private const val LOCATION_WAIT_MS = 12_000L
 private const val NOTIFY_SHARE = 7101
+/** For route_eta: a shorter wait for the fix, then up to two lookups, under the 20-second limit. */
+private const val ROUTE_LOCATION_WAIT_MS = 6_000L
+private const val ROUTE_LOOKUP_MS = 6_000L
+private const val ROUTE_WAIT_MS = 9_000L
+/** MainActivity's settings and daily caps, shared so Meetup and agents count against one cap. */
+private const val APP_PREFS = "pinpoint"
+private const val KEY_EXACT_TWO_WHEELER = "meetup_exact_two_wheeler"
+private const val KEY_ROUTES_QUOTA = "quota_routes"

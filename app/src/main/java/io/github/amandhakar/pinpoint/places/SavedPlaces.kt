@@ -69,6 +69,32 @@ object Saved {
 
     fun of(list: List<SavedPlace>, kind: SavedKind): SavedPlace? = list.firstOrNull { it.kind == kind }
 
+    /** What [saveAndFind] did: the new list, the place as saved, and the Home or Work it pushed out. */
+    data class Result(val list: List<SavedPlace>, val saved: SavedPlace?, val replaced: SavedPlace?)
+
+    /**
+     * Saves [place] the way the pin card does (a place already saved under another kind moves
+     * rather than being kept twice) and says which entry holds it now, for agents.
+     */
+    fun saveAndFind(
+        list: List<SavedPlace>,
+        kind: SavedKind,
+        label: String,
+        place: Place,
+        newId: () -> String = { UUID.randomUUID().toString() },
+    ): Result {
+        val point = place.point ?: return Result(list, null, null)
+        val before = at(list, point)
+        val others = if (before != null && before.kind != kind) remove(list, before.id) else list
+        val replaced = if (kind == SavedKind.OTHER) null
+        else of(others, kind)?.takeIf { distanceMeters(it.point, point) >= SAME_PLACE_METERS }
+        var created: String? = null
+        val out = save(others, kind, label, place) { newId().also { created = it } }
+        val saved = created?.let { id -> out.firstOrNull { it.id == id } }
+            ?: at(out, point)?.takeIf { it.kind == kind }
+        return Result(out, saved, replaced)
+    }
+
     /** Home first, then Work, then the rest in the order they were saved. */
     fun sorted(list: List<SavedPlace>): List<SavedPlace> = list.sortedBy { it.kind.ordinal }
 

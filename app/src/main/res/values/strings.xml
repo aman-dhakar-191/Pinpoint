@@ -395,12 +395,16 @@
     <string name="meetup_rating">%1$s stars (%2$s)</string>
     <string name="meetup_places_off">Spot search needs Places API (New) turned on for your Maps key in Google Cloud.</string>
     <string name="meetup_failed">Couldn\'t search for spots. Check your connection and try again.</string>
+    <!-- Map links other apps open Pinpoint with -->
+    <string name="map_link_unknown">Pinpoint couldn\'t find a place in that link.</string>
+    <string name="map_link_busy">End navigation first, then open the link again.</string>
+
     <!-- AI agents (Agent Tools SDK) -->
     <string name="agent_open">AI agents</string>
     <string name="agent_title">AI agents</string>
     <string name="agent_switch">Let AI agent apps use Pinpoint</string>
     <string name="agent_switch_body">Off by default. Each agent app also has to be allowed once, from a notification.</string>
-    <string name="agent_tools_list">Agents can find places (your saved ones first), get navigation ready (it starts when you tap the notification), say where you are, and text your location to a number. They can\'t use SOS or the low-battery texts.</string>
+    <string name="agent_tools_list">Agents can find places (your saved ones first), save places, tell you how long a trip takes, get navigation ready (it starts when you tap the notification), say where you are, and text your location to a number. They can\'t use SOS or the low-battery texts.</string>
     <string name="agent_no_prompt">Pinpoint doesn\'t ask again on the phone before an agent reads or texts your location, so approve those in the agent app.</string>
     <string name="agent_apps">Agent apps and activity</string>
     <string name="agent_bg_title">Location while Pinpoint is closed</string>

@@ -62,6 +62,7 @@ import io.github.amandhakar.pinpoint.location.LocationFinder
 import io.github.amandhakar.pinpoint.location.locationAccess
 import io.github.amandhakar.pinpoint.location.mustUseSettings
 import io.github.amandhakar.pinpoint.nav.Guide
+import io.github.amandhakar.pinpoint.places.MapLink
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.PlaceSearch
 import io.github.amandhakar.pinpoint.places.RecentPlaces
@@ -188,7 +189,13 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             if (savedInstanceState == null) handleJoinLink(intent)
         }
         // Navigation an agent got ready, from its notification. Give the map and location a moment first.
-        if (savedInstanceState == null) handler.postDelayed({ handleAgentNavigate(intent) }, AGENT_NAV_DELAY_MS)
+        // The same for a map link another app opened Pinpoint with.
+        if (savedInstanceState == null) {
+            handler.postDelayed({
+                handleAgentNavigate(intent)
+                handleMapLink(intent)
+            }, AGENT_NAV_DELAY_MS)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -196,6 +203,89 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         setIntent(intent)
         handleJoinLink(intent)
         handleAgentNavigate(intent)
+        handleMapLink(intent)
+    }
+
+    /**
+     * A geo: or Google Maps link another app opened Pinpoint with, such as a calendar event's
+     * location. The place opens on the map with its pin card, ready to navigate; nothing starts by
+     * itself. An address with no spot is searched, and the best match opens.
+     */
+    private fun handleMapLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val data = intent.data ?: return
+        val scheme = data.scheme?.lowercase() ?: return
+        if (scheme != "geo" && scheme != "https" && scheme != "http") return
+        val link = data.toString()
+        intent.action = null // Don't open it again after a rotation or a return to the app.
+        if (MapLink.isShort(link)) {
+            expandShortLink(link) { full -> showMapLink(full) }
+            return
+        }
+        showMapLink(link)
+    }
+
+    private fun showMapLink(link: String?) {
+        val target = link?.let(MapLink::parse)
+        if (target == null || target.isEmpty) {
+            state.say(R.string.map_link_unknown)
+            return
+        }
+        if (state.phase != NavPhase.IDLE) {
+            state.say(R.string.map_link_busy)
+            return
+        }
+        closeSearch()
+        val point = target.point
+        if (point != null) {
+            val position = LatLng(point.lat, point.lng)
+            dropPin(position, target.label ?: target.query)
+            map.moveTo(position, MY_LOCATION_ZOOM)
+            return
+        }
+        val query = target.query ?: return
+        // As if it were typed into search: the best match opens; if there's none, the search stays open.
+        openSearch()
+        state.searchQuery = query
+        state.searchBusy = true
+        search.search(query, myPoint()) { results ->
+            if (state.searchQuery != query) return@search
+            state.searchBusy = false
+            val first = results?.firstOrNull()
+            when {
+                results == null -> state.searchProblem = R.string.search_failed
+                first == null -> state.searchResults = emptyList()
+                else -> {
+                    state.searchResults = results
+                    pickPlace(first)
+                }
+            }
+        }
+    }
+
+    /** Follows a maps.app.goo.gl short link's redirects (without opening anything) to the full map link. */
+    private fun expandShortLink(link: String, onDone: (String?) -> Unit) {
+        Thread {
+            val full = runCatching {
+                var url = link
+                repeat(5) {
+                    if (!MapLink.isShort(url) && MapLink.parse(url) != null) return@runCatching url
+                    val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 8_000
+                        readTimeout = 8_000
+                    }
+                    try {
+                        val next = connection.getHeaderField("Location") ?: return@runCatching null
+                        url = java.net.URL(java.net.URL(url), next).toString()
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+                url.takeIf { MapLink.parse(it) != null }
+            }.getOrNull()
+            handler.post { onDone(full) }
+        }.start()
     }
 
     /** Starts navigation that an agent got ready (see agent/PinpointAgentTools.kt), once the user tapped its notification. */
@@ -1708,6 +1798,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         super.onResume()
         navigationView.onResume()
         refreshLocation() // They may have changed the permission or location in Settings.
+        state.savedPlaces = saved.load() // An agent may have saved a place while Pinpoint was in the background.
         refreshSosChecks()
         // Sharing you started is still on, but Android stopped it while Pinpoint was closed.
         val live = state.live
