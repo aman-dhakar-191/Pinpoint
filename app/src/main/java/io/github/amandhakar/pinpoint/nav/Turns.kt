@@ -12,16 +12,23 @@ enum class TurnKind {
     val isDestination: Boolean get() = this == DESTINATION || this == DESTINATION_LEFT || this == DESTINATION_RIGHT
 
     companion object {
+        /** Where the Navigation SDK keeps its maneuver constants. */
+        private val MANEUVER_CLASSES = listOf(
+            "com.google.android.libraries.mapsplatform.turnbyturn.model.Maneuver",
+            "com.google.android.libraries.navigation.Maneuver",
+        )
+
         /**
          * The Navigation SDK's maneuver constants by name, read once. Matching on names keeps
          * Pinpoint working when an SDK update adds or renumbers maneuvers.
          */
         private val names: Map<Int, String> by lazy {
+            val holder = MANEUVER_CLASSES.firstNotNullOfOrNull { runCatching { Class.forName(it) }.getOrNull() }
             runCatching {
-                com.google.android.libraries.navigation.Maneuver::class.java.fields
-                    .filter { it.type == Int::class.javaPrimitiveType }
-                    .associate { it.getInt(null) to it.name }
-            }.getOrDefault(emptyMap())
+                holder?.fields
+                    ?.filter { it.type == Int::class.javaPrimitiveType }
+                    ?.associate { it.getInt(null) to it.name }
+            }.getOrNull() ?: emptyMap()
         }
 
         fun ofManeuver(maneuver: Int?): TurnKind = ofName(maneuver?.let { names[it] })
