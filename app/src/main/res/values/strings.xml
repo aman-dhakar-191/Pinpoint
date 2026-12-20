@@ -476,4 +476,31 @@
     <string name="landmark_stadium">Stadium</string>
     <string name="landmark_attraction">Sight</string>
     <string name="landmark_other">Place</string>
+
+    <!-- Place photos and details on the pin card (Google Place Details) -->
+    <string name="details_loading">Getting photos and details…</string>
+    <string name="details_failed">Couldn\'t get this place\'s details.</string>
+    <string name="details_retry">Try again</string>
+    <string name="details_limit">Today\'s limit for place details is used up. It starts again tomorrow.</string>
+    <string name="details_more">More about this place</string>
+    <string name="details_less">Less</string>
+    <string name="details_open">Open</string>
+    <string name="details_closed">Closed</string>
+    <string name="details_closes_at">Closes %1$s</string>
+    <string name="details_opens_at">Opens %1$s</string>
+    <string name="details_closed_for_good">Permanently closed</string>
+    <string name="details_closed_for_now">Temporarily closed</string>
+    <string name="details_reviews">Reviews</string>
+    <string name="details_from_google">Details and photos from Google</string>
+    <string name="details_open_in_maps">See on Google Maps</string>
+    <string name="details_photo">Photo of the place</string>
+    <string name="details_photo_by">Photo: %1$s</string>
+    <string name="details_photo_limit">Photo limit reached for today</string>
+    <string name="details_photo_failed">Couldn\'t load</string>
+    <string name="details_close_photo">Close photo</string>
+    <string name="price_free">Free</string>
+    <string name="price_inexpensive">Inexpensive</string>
+    <string name="price_moderate">Moderate</string>
+    <string name="price_expensive">Expensive</string>
+    <string name="price_very_expensive">Very expensive</string>
 </resources>

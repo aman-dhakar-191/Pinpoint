@@ -34,6 +34,18 @@ data class DailyQuota(val day: String, val used: Int) {
          */
         const val LANDMARK_SEARCHES_PER_DAY = 20
 
+        /**
+         * Place details on the pin card bill as Place Details Enterprise + Atmosphere, 1,000 free a
+         * month. Each place is asked once per app run. 30 a day is at most 900 a month a phone.
+         */
+        const val PLACE_DETAILS_PER_DAY = 30
+
+        /**
+         * Each photo shown is one Place Photo request (Place Details Photos, 1,000 free a month).
+         * A photo is fetched once, at a size that serves both the card and full screen.
+         */
+        const val PLACE_PHOTOS_PER_DAY = 30
+
         fun parse(text: String?): DailyQuota {
             val parts = text?.split('|') ?: return DailyQuota("", 0)
             return DailyQuota(parts.getOrElse(0) { "" }, parts.getOrNull(1)?.toIntOrNull() ?: 0)

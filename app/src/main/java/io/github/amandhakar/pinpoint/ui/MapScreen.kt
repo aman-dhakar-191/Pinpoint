@@ -69,7 +69,7 @@ import io.github.amandhakar.pinpoint.places.SavedPlace
 import kotlin.math.roundToInt
 
 /** Everything a press on the map screen can ask for. MainActivity does the work. */
-interface MapActions {
+interface MapActions : PlaceDetailsActions {
     fun requestLocation()
     fun openLocationSettings()
     fun hideLocationCard()
@@ -423,6 +423,7 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+                    state.pinDetails?.let { PlaceSummaryLine(it) }
                     MeetupRouteList(state)
                 }
                 IconButton(onClick = actions::clearPin, enabled = !routing) {
@@ -430,6 +431,7 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                 }
             }
             Column(Modifier.padding(end = 12.dp)) {
+                PlaceDetailsSection(state, actions)
                 Spacer(Modifier.height(12.dp))
                 TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
                 Spacer(Modifier.height(8.dp))

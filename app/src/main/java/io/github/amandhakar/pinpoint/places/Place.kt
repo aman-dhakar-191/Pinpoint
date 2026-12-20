@@ -56,7 +56,8 @@ object PlacesJson {
                     .put("name", place.name)
                     .put("address", place.address ?: "")
                     .put("lat", point.lat)
-                    .put("lng", point.lng),
+                    .put("lng", point.lng)
+                    .apply { place.placeId?.let { put("placeId", it) } },
             )
         }
     }.toString()
@@ -70,6 +71,7 @@ object PlacesJson {
                 name = o.optString("name"),
                 address = o.optString("address").takeIf { it.isNotBlank() },
                 point = Point(o.getDouble("lat"), o.getDouble("lng")),
+                placeId = o.optString("placeId").takeIf { it.isNotBlank() },
             )
         }
     }.getOrDefault(emptyList())

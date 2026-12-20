@@ -89,7 +89,12 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
 - **AI agents** (off by default, gear in the search bar): agent apps can find places, list and
   save places (`save_place`), get travel time and distance (`route_eta`, no live traffic; it
   counts against Meetup's 60 routes a day), get the landmark and line to tell a driver
-  (`landmark_for`), get navigation ready, say where you are and text your location.
+  (`landmark_for`), look up a place's rating, hours, phone, website and reviews (`place_details`),
+  get navigation ready, say where you are and text your location.
+- **Place photos and details**: a known place's card (a tapped place on the map, a search result,
+  a meetup spot or a place saved from one) shows its photos (tap for full screen) and rating, open
+  now and closing time, with **More about this place** for the description, hours, phone, website,
+  price and recent reviews. See [Place details](#place-details).
 - Package: `io.github.amandhakar.pinpoint`
 - Kotlin, Jetpack Compose, Navigation SDK 7.9 (8.x needs AGP 9)
 - Android 8.0 (API 26) or newer
@@ -126,14 +131,25 @@ Search uses **Places API (New)** with the same key. Enable it in the Cloud proje
 the key's API restrictions. Typing sends autocomplete requests and picking a result asks only for
 its location (Place Details Essentials); as of November 2026 each has 10,000 free requests a
 month. Without Places on the key, search falls back to Android's built-in geocoder, which is free
-but finds fewer shops and landmarks. Pin names and addresses always come from Android's geocoder,
-and tapping a named place on the map costs nothing.
+but finds fewer shops and landmarks. Dropped pins are named by Android's geocoder, which is free;
+a known place's card also asks for its details (see [Place details](#place-details)).
 
 Meetup spots use Places Nearby Search, once when you tap **Find spots** (twice if the first
 search finds fewer than three places). It asks for
 ratings, which Google bills as Nearby Search Enterprise, with fewer free requests a month than
 search (1,000 as of November 2026). Without Places on the key, meetup spots say so and the rest
 of the app works as before.
+
+### Place details
+
+When a known place's card opens, one Place Details request asks for what the card shows: rating,
+hours, phone, website, price, description, reviews and photo references, with a field mask. The
+description and reviews make it bill as **Place Details Enterprise + Atmosphere** (1,000 free a
+month as of December 2026). Each photo on screen is one **Place Photo** request, billed as Place
+Details Photos (1,000 free a month), fetched once at a size that serves both the card and full
+screen. Nothing is fetched for search results or dropped pins, each place and photo is kept in
+memory while the app runs, and Pinpoint caps both at 30 a day per phone (under 1,000 a month).
+Google's terms don't allow keeping these on the phone, so nothing is saved; only place ids are.
 
 Meetup routes use the **Routes API**, Compute Routes Essentials only (10,000 free a month as of
 November 2026): one request per person each time you tap **Show** on a spot or settle on a new

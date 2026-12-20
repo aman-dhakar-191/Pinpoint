@@ -45,6 +45,15 @@ location. It's installed from the private app store
 - From Google Places (by review count) and OpenStreetMap (flyovers, junctions, stations, Wikidata
   links), kept on the phone for 30 days per area. Agents get the same through `landmark_for`.
 
+### Place photos and details
+- A known place's card (tapped on the map, found by search, a meetup spot, or saved from one of
+  those) shows a swipeable row of its photos, tap for full screen with who took each, plus its
+  rating, open now and when it closes or opens.
+- **More about this place**: Google's description, type, price, phone (tap to dial), website, the
+  week's hours and up to 5 recent reviews, and a link to see it on Google Maps.
+- Fetched only when the card opens, once per place while the app runs, capped at 30 places and 30
+  photos a day. Agents get the same through `place_details`.
+
 ### Friends (live location sharing)
 - Share for 15 minutes, 1 hour or 4 hours: send a link or code, or show a QR code to someone
   next to you. Up to 10 people per group, everyone sees everyone.

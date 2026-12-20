@@ -33,6 +33,8 @@ import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.RankedLandmark
 import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.PlaceSearch
+import io.github.amandhakar.pinpoint.places.PlaceDetailsFinder
+import io.github.amandhakar.pinpoint.places.PlaceDetailsJson
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.places.SavedPlaces
@@ -67,10 +69,12 @@ class PinpointAgentTools : AgentToolService() {
             "first). Pass a place id to start_navigation or route_eta. route_eta gives travel time and distance " +
             "without live traffic. landmark_for gives the best-known landmark near a place (flyover, metro station, mall, " +
             "theatre, temple, junction) and a ready line to tell an auto or cab driver, in English, Telugu and Hindi. " +
+            "place_details gives a place's rating, opening hours, phone, website, price level, description and recent " +
+            "reviews; ask for it only when the user wants to know about a place, since each lookup is a paid Google request. " +
             "Navigation starts when the user taps the notification Pinpoint shows."
 
     override fun tools(): List<AgentTool> =
-        listOf(whereAmI, searchPlace, listSavedPlaces, savePlace, routeEta, landmarkFor, startNavigation, shareMyLocation)
+        listOf(whereAmI, searchPlace, placeDetails, listSavedPlaces, savePlace, routeEta, landmarkFor, startNavigation, shareMyLocation)
 
     private companion object {
         const val CH_AGENT = "agent_actions"
@@ -235,6 +239,49 @@ class PinpointAgentTools : AgentToolService() {
         ToolResult.json(JSONObject().put("places", list))
     }
 
+    private val placeDetails = AgentTool(
+        name = "place_details",
+        title = "Place details",
+        description = "About a place from Google: its type, rating and number of ratings, whether it's open now and " +
+            "when that changes, opening hours for the week, phone, website, price level or range, a short description, " +
+            "up to 5 recent reviews and a Google Maps link. Give place_id from search_place, or a saved place's " +
+            "place_id (works for places saved with Pinpoint 0.15 or later from a search or a map tap). Fields Google " +
+            "doesn't have are null. Pinpoint limits these lookups per day; the same place is looked up only once while " +
+            "Pinpoint runs.",
+        inputSchema = schema {
+            string("place_id", "A place_id from search_place or list_saved_places", required = true)
+        },
+        readOnly = true,
+    ) { args ->
+        val id = args.optString("place_id").trim()
+        require(id.isNotEmpty()) { "place_id is empty" }
+        val googleId = when {
+            id.startsWith(SAVED_PREFIX) -> {
+                val saved = SavedPlaces(this).load().firstOrNull { it.id == id.removePrefix(SAVED_PREFIX) }
+                    ?: return@AgentTool ToolResult.error("That saved place isn't in Pinpoint any more. Use list_saved_places again.")
+                saved.place.placeId ?: return@AgentTool ToolResult.error(
+                    "Pinpoint has no Google id for this saved place (it was saved from a spot on the map or before 0.15). " +
+                        "Find it with search_place and use that place_id.",
+                )
+            }
+            parseLatLng(id) != null -> return@AgentTool ToolResult.error(
+                "That's a spot on the map, not a known place. Find it with search_place and use that place_id.",
+            )
+            else -> id
+        }
+        val result = withContext(Dispatchers.IO) { detailsFinder.detailsBlocking(googleId) }
+        when (result) {
+            is PlaceDetailsFinder.Result.Found -> ToolResult.json(PlaceDetailsJson.toAgentJson(result.details))
+            PlaceDetailsFinder.Result.LimitReached -> ToolResult.error(
+                "Pinpoint's daily limit for place details is used up (it keeps Google's bill at zero). It starts again tomorrow.",
+            )
+            PlaceDetailsFinder.Result.Unavailable -> ToolResult.error("This Pinpoint build can't use Google Places for details.")
+            PlaceDetailsFinder.Result.Failed -> ToolResult.error("Couldn't get the details just now. Check the phone's internet and try again.")
+        }
+    }
+
+    private val detailsFinder by lazy { PlaceDetailsFinder(this, places) }
+
     /** Where a place_id points: a saved place, "lat,lng", or a search_place result looked up online. */
     private sealed class Target {
         class Found(val point: Point, val saved: SavedPlace?) : Target()
@@ -294,7 +341,9 @@ class PinpointAgentTools : AgentToolService() {
                 ?: return@AgentTool ToolResult.error("Give a name for this place.")
         }
         val store = SavedPlaces(this)
-        val result = Saved.saveAndFind(store.load(), kind, label, Place(label, address, point))
+        // A search_place id is Google's: keep it so the card and place_details can show the place's details.
+        val googleId = id.takeUnless { it.startsWith(SAVED_PREFIX) || parseLatLng(it) != null } ?: target.saved?.place?.placeId
+        val result = Saved.saveAndFind(store.load(), kind, label, Place(label, address, point, googleId))
         val saved = result.saved ?: return@AgentTool ToolResult.error("Pinpoint couldn't save that place.")
         store.store(result.list)
         ToolResult.json(JSONObject()

@@ -13,6 +13,7 @@ import io.github.amandhakar.pinpoint.live.SosReach
 import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.places.DriverLang
 import io.github.amandhakar.pinpoint.places.Place
+import io.github.amandhakar.pinpoint.places.PlaceDetails
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.nav.TravelMode
@@ -148,6 +149,7 @@ data class SpotUi(
     val ratings: Int?,
     /** Each person's straight-line distance to it, you first. */
     val distances: List<Pair<String, Double>>,
+    val placeId: String? = null,
 )
 
 /** Someone in the meetup planner, and where they're coming from. Nobody shares anything. */
@@ -200,6 +202,13 @@ class PinpointState {
     var pinAddress by mutableStateOf<String?>(null)
     /** Straight-line distance from you to the pin, in metres, when your location is known. */
     var pinDistance by mutableStateOf<Double?>(null)
+    /** Google's id for the pinned place, when it's a known place rather than a spot on the map. */
+    var pinPlaceId by mutableStateOf<String?>(null)
+    /** Photos, rating, hours and more for the pinned place, once Google answers. */
+    var pinDetails by mutableStateOf<PlaceDetails?>(null)
+    var pinDetailsBusy by mutableStateOf(false)
+    /** Why there are no details to show (today's limit, or no answer), or null. */
+    var pinDetailsProblem by mutableStateOf<Int?>(null)
     var droppedAPin by mutableStateOf(false)
     var phase by mutableStateOf(NavPhase.IDLE)
 
