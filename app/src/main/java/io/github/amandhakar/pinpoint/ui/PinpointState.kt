@@ -17,6 +17,7 @@ import io.github.amandhakar.pinpoint.places.PlaceDetails
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.nav.TravelMode
+import io.github.amandhakar.pinpoint.nav.TurnKind
 
 enum class NavPhase {
     /** Browsing the map. */
@@ -28,6 +29,18 @@ enum class NavPhase {
     /** Turn-by-turn guidance is on. */
     GUIDING,
 }
+
+/** The next turn as the picture-in-picture window shows it. */
+data class NavTurnUi(
+    val kind: TurnKind,
+    /** Metres to the turn. */
+    val meters: Int,
+    /** Google's words for it, such as "Turn left onto Road No. 2". */
+    val instruction: String,
+    val secondsLeft: Int?,
+    val metersLeft: Int?,
+    val rerouting: Boolean = false,
+)
 
 /** The live location you're part of, as the screen shows it. */
 data class LiveUi(
@@ -211,6 +224,14 @@ class PinpointState {
     var pinDetailsProblem by mutableStateOf<Int?>(null)
     var droppedAPin by mutableStateOf(false)
     var phase by mutableStateOf(NavPhase.IDLE)
+    /** No spoken turns while navigating (the mute button). Kept between trips. */
+    var navMuted by mutableStateOf(false)
+    /** Shrunk to the picture-in-picture window while navigating. */
+    var inPip by mutableStateOf(false)
+    /** The next turn while navigating, for the picture-in-picture window. */
+    var navTurn by mutableStateOf<NavTurnUi?>(null)
+    /** Whether the last navigation ended by arriving, for the picture-in-picture window. */
+    var navArrived by mutableStateOf(false)
 
     // Search
     var searching by mutableStateOf(false)

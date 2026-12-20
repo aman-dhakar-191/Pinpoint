@@ -24,6 +24,11 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
   one tap, and the menu renames, changes or removes them. Kept on the phone only.
 - **Travel mode**: Car, Two-wheeler or Walk, picked on the pin card before **Start** and
   remembered. Cycling is left out because Google doesn't offer cycling routes in India.
+- **Spoken turns** with the distance ("In 130 metres, turn left onto Road No. 2", then "Turn left
+  now"), in the phone's language. The **mute** button on the navigation screen turns the voice off
+  for this and later trips, and shows **Muted** while it's off.
+- **Mini window**: going home or to another app while navigating shrinks Pinpoint to a
+  picture-in-picture window with the next turn, its distance and the time left.
 - **Live Updates**: on Android 16, navigation (next turn, distance to it, time left) and live
   sharing show as Live Updates, a chip in the status bar. Older Android shows them as ordinary
   ongoing notifications. Whether a phone maker's own island (such as Xiaomi's) picks them up is

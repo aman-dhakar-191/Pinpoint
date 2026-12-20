@@ -1,6 +1,13 @@
 package io.github.amandhakar.pinpoint
 
 import android.Manifest
+import android.app.PictureInPictureParams
+import android.util.Rational
+import com.google.android.libraries.mapsplatform.turnbyturn.model.NavInfo
+import com.google.android.libraries.mapsplatform.turnbyturn.model.NavState
+import io.github.amandhakar.pinpoint.nav.NavInfoService
+import io.github.amandhakar.pinpoint.nav.TurnKind
+import io.github.amandhakar.pinpoint.ui.NavTurnUi
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -178,6 +185,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             else dropPin(position, name, placeId = placeId)
         }
         guide = Guide(this, this)
+        state.navMuted = prefs.getBoolean(KEY_NAV_MUTED, false)
+        guide.muted = state.navMuted
+        NavInfoService.listen(turnListener)
+        showTurn(NavInfoService.latest)
         // Guidance started before Android rebuilt this screen is still running: pick it up.
         guide.resume()
         finder = LocationFinder(this)
@@ -857,6 +868,63 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun endNavigation() = guide.stop()
 
+    override fun toggleNavMute() {
+        val muted = !state.navMuted
+        state.navMuted = muted
+        guide.muted = muted
+        prefs.edit().putBoolean(KEY_NAV_MUTED, muted).apply()
+        state.say(if (muted) R.string.nav_voice_off else R.string.nav_voice_on)
+    }
+
+    // --- Picture in picture while navigating ----------------------------------------------------
+
+    private val turnListener: (NavInfo?) -> Unit = { info -> handler.post { showTurn(info) } }
+
+    /** The next turn for the picture-in-picture window. */
+    private fun showTurn(info: NavInfo?) {
+        if (info == null) {
+            state.navTurn = null
+            return
+        }
+        val step = info.currentStep
+        val distance = info.distanceToCurrentStepMeters
+        state.navTurn = NavTurnUi(
+            kind = TurnKind.ofManeuver(step?.maneuver),
+            meters = distance ?: 0,
+            instruction = step?.fullInstructionText.orEmpty(),
+            secondsLeft = info.timeToFinalDestinationSeconds,
+            metersLeft = info.distanceToFinalDestinationMeters,
+            rerouting = info.navState == NavState.REROUTING || step == null || distance == null,
+        )
+    }
+
+    private val pipSupported by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+
+    private fun pipParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(1, 1))
+        // Android 12 and later shrink into the mini window by themselves on leaving the app.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(state.phase == NavPhase.GUIDING)
+        return builder.build()
+    }
+
+    private fun updatePip() {
+        if (!pipSupported) return
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Before Android 12, going home or to another app while navigating opens the mini window here.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipSupported && state.phase == NavPhase.GUIDING) {
+            runCatching { enterPictureInPictureMode(pipParams()) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        state.inPip = isInPictureInPictureMode
+    }
+
     override fun onRouteFound() = Unit
 
     override fun onRouteChanged() = publishPlan()
@@ -870,6 +938,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         map.setPadding(0, 0, 0, 0)
         map.enterGuidance()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        state.navArrived = false
+        updatePip()
     }
 
     override fun onGuidanceResumed(destination: LatLng?, title: String?) {
@@ -888,6 +958,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         clearPin()
         map.leaveGuidance()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        state.navArrived = arrived
+        state.navTurn = null
+        updatePip()
         state.say(
             when {
                 wasLive && arrived -> R.string.live_met
@@ -2064,6 +2137,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         unwatch?.invoke()
         unwatch = null
         unwatchSos()
+        NavInfoService.stopListening(turnListener)
         handler.removeCallbacksAndMessages(null)
         if (LiveShareService.onStopped == ::onSharingStopped) LiveShareService.onStopped = null
         tts?.shutdown()
@@ -2098,6 +2172,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val MODE_SETTLE_MS = 700L
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val KEY_SOS_ON = "sos_on"
+        const val KEY_NAV_MUTED = "nav_muted"
         const val KEY_SOS_CONTACTS = "sos_contacts"
 
         /** flags/sos in the database: false turns the experimental SOS off for everyone. */

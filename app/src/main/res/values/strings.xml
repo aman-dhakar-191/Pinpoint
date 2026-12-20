@@ -195,6 +195,37 @@
     <string name="nav_minutes">%1$d min</string>
     <string name="nav_hours_minutes">%1$d h %2$d min</string>
     <string name="nav_left">%1$s · %2$s left</string>
+    <string name="nav_dist_m">%1$d m</string>
+    <string name="nav_dist_km">%1$s km</string>
+
+    <!-- Spoken turns while navigating -->
+    <string name="voice_in_distance">In %1$s, %2$s</string>
+    <string name="voice_metres">%1$d metres</string>
+    <string name="voice_one_km">1 kilometre</string>
+    <string name="voice_km">%1$s kilometres</string>
+    <string name="voice_now_left">Turn left now</string>
+    <string name="voice_now_right">Turn right now</string>
+    <string name="voice_now_slight_left">Keep left now</string>
+    <string name="voice_now_slight_right">Keep right now</string>
+    <string name="voice_now_sharp_left">Turn sharp left now</string>
+    <string name="voice_now_sharp_right">Turn sharp right now</string>
+    <string name="voice_now_u_turn">Make a U-turn now</string>
+    <string name="voice_destination_ahead">your destination is ahead</string>
+    <string name="voice_destination_left">your destination is on the left</string>
+    <string name="voice_destination_right">your destination is on the right</string>
+    <string name="voice_with_then">%1$s, then %2$s</string>
+    <string name="voice_then_left">turn left</string>
+    <string name="voice_then_right">turn right</string>
+    <string name="voice_then_slight_left">keep left</string>
+    <string name="voice_then_slight_right">keep right</string>
+    <string name="voice_then_u_turn">make a U-turn</string>
+
+    <!-- Mute button and the mini window while navigating -->
+    <string name="nav_mute">Mute voice</string>
+    <string name="nav_unmute">Turn voice back on</string>
+    <string name="nav_muted">Muted</string>
+    <string name="nav_voice_off">Voice off. Tap Muted to hear turns again.</string>
+    <string name="nav_voice_on">Voice on</string>
     <string name="live_notification_short">Sharing</string>
     <!-- Stops and the gap -->
     <string name="you">You</string>

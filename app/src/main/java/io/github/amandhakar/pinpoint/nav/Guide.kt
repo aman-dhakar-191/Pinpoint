@@ -48,15 +48,55 @@ class Guide(
     private var gettingNavigator = false
     private val waitingForNavigator = mutableListOf<(Navigator) -> Unit>()
     private val arrivalListener = Navigator.ArrivalListener { if (isGuiding) listener.onArrived() }
-    private val routeListener = Navigator.RouteChangedListener { if (isGuiding) listener.onRouteChanged() }
+    private val routeListener = Navigator.RouteChangedListener {
+        if (isGuiding) {
+            voice.routeChanged()
+            listener.onRouteChanged()
+        }
+    }
 
     var isGuiding: Boolean = false
         private set
 
     /** Used for the next route, including a retarget. */
     var travelMode: TravelMode = TravelMode.CAR
+        set(value) {
+            field = value
+            voice.travelMode = value
+        }
 
     private var notification: NavNotification? = null
+
+    /** Pinpoint's own spoken turns, with distances (see [VoiceGuide]). */
+    private val voice = VoiceGuide.get(activity.application).also {
+        it.onUnavailable = {
+            ownVoice = false
+            applyAudio()
+        }
+    }
+
+    /** Whether [voice] speaks the turns; otherwise the Navigation SDK's own voice does. */
+    private var ownVoice = false
+
+    /** No voice at all while navigating: the mute button. */
+    var muted: Boolean = false
+        set(value) {
+            field = value
+            voice.muted = value
+            applyAudio()
+        }
+
+    private fun applyAudio() {
+        val navigator = navigator ?: return
+        navigator.setAudioGuidance(
+            when {
+                muted -> Navigator.AudioGuidance.SILENT
+                // Traffic and new-route alerts stay with Google; turns are Pinpoint's.
+                ownVoice -> Navigator.AudioGuidance.VOICE_ALERTS_ONLY
+                else -> Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE
+            },
+        )
+    }
 
     /** Plans a route from where the phone is to [destination] and starts guidance. */
     fun navigateTo(destination: LatLng, title: String) {
@@ -65,9 +105,9 @@ class Guide(
             navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
                 if (status == Navigator.RouteStatus.OK) {
                     listener.onRouteFound()
-                    navigator.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE)
                     notification?.destination = title
                     followTurns(navigator)
+                    applyAudio()
                     navigator.startGuidance()
                     isGuiding = true
                     running = true
@@ -142,11 +182,19 @@ class Guide(
         }
     }
 
-    /** Sends the next turn and the time left to [NavInfoService] for the notification. */
+    /**
+     * Sends the next turn and the time left to [NavInfoService], for the notification, the
+     * spoken turns and the picture-in-picture window. When that fails, the Navigation SDK's own
+     * voice speaks the turns.
+     */
     private fun followTurns(navigator: Navigator) {
-        if (notification == null) return
-        val ok = navigator.registerServiceForNavUpdates(activity.packageName, NavInfoService::class.java.name, 1)
-        if (!ok) Log.w(TAG, "Couldn't follow turns for the notification")
+        voice.travelMode = travelMode
+        val ok = runCatching {
+            navigator.registerServiceForNavUpdates(activity.packageName, NavInfoService::class.java.name, 1)
+        }.getOrDefault(false)
+        if (!ok) Log.w(TAG, "Couldn't follow turns")
+        ownVoice = ok
+        if (ok) voice.start() else voice.stop()
     }
 
     /** Ends guidance and drops the destination. */
@@ -169,6 +217,7 @@ class Guide(
             val destination = runCatching { navigator.currentRouteSegment?.destinationWaypoint }.getOrNull()
             notification?.destination = destination?.title
             followTurns(navigator)
+            applyAudio()
             isGuiding = true
             listener.onGuidanceResumed(destination?.position, destination?.title)
         }
@@ -195,6 +244,7 @@ class Guide(
             if (isGuiding) it.stopGuidance()
             it.cleanup()
         }
+        voice.stop()
         navigator = null
         isGuiding = false
         running = false
@@ -206,6 +256,7 @@ class Guide(
             it.clearDestinations()
             it.unregisterServiceForNavUpdates()
         }
+        voice.stop()
         val wasGuiding = isGuiding
         isGuiding = false
         running = false
