@@ -37,11 +37,13 @@
             android:value="${mapsApiKey}" />
 
         <!-- The activity handles rotation and theme changes itself, so a running navigation
-             isn't torn down and rebuilt. -->
+             isn't torn down and rebuilt. While navigating, it shrinks into a picture-in-picture
+             window with the next turn when you leave Pinpoint. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>

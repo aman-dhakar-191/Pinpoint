@@ -48,7 +48,7 @@ class NavNotification(private val app: Application) :
         app.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL, app.getString(R.string.nav_channel), NotificationManager.IMPORTANCE_LOW),
         )
-        NavInfoService.onInfo = { navInfo ->
+        NavInfoService.listen { navInfo ->
             info = navInfo
             updateNotification()
         }
@@ -65,7 +65,8 @@ class NavNotification(private val app: Application) :
             step != null && toStep != null -> {
                 val instruction = step.fullInstructionText?.takeIf { it.isNotBlank() } ?: app.getString(R.string.nav_continue)
                 val distance = shortDistance(toStep)
-                Triple(app.getString(R.string.nav_in_distance, distance, instruction), left, distance)
+                val lowered = instruction.replaceFirstChar { it.lowercase() }
+                Triple(app.getString(R.string.nav_in_distance, distance, lowered), left, distance)
             }
             else -> Triple(
                 destination?.let { app.getString(R.string.nav_heading_to, it) } ?: app.getString(R.string.nav_navigating),
@@ -97,8 +98,8 @@ class NavNotification(private val app: Application) :
     private fun shortDistance(meters: Int): String {
         val m = meters.coerceAtLeast(0)
         return when {
-            m < 1000 -> app.getString(R.string.distance_m, ((m / 10.0).roundToInt() * 10).coerceAtLeast(10))
-            else -> app.getString(R.string.distance_km, String.format("%.1f", m / 1000.0))
+            m < 1000 -> app.getString(R.string.nav_dist_m, ((m / 10.0).roundToInt() * 10).coerceAtLeast(10))
+            else -> app.getString(R.string.nav_dist_km, String.format("%.1f", m / 1000.0))
         }
     }
 
@@ -129,7 +130,7 @@ class NavInfoService : Service() {
 
         override fun handleMessage(msg: Message) {
             if (msg.what == TurnByTurnManager.MSG_NAV_INFO) {
-                onInfo?.invoke(turnByTurn.readNavInfoFromBundle(msg.data))
+                publish(turnByTurn.readNavInfoFromBundle(msg.data))
             }
         }
     }
@@ -144,7 +145,7 @@ class NavInfoService : Service() {
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     override fun onUnbind(intent: Intent): Boolean {
-        onInfo?.invoke(null)
+        publish(null)
         return super.onUnbind(intent)
     }
 
@@ -154,7 +155,27 @@ class NavInfoService : Service() {
     }
 
     companion object {
-        /** Set by [NavNotification]. Called on a background thread. */
-        @Volatile var onInfo: ((NavInfo?) -> Unit)? = null
+        private val listeners = java.util.concurrent.CopyOnWriteArrayList<(NavInfo?) -> Unit>()
+
+        /** The last update, or null when guidance isn't sending any. */
+        @Volatile var latest: NavInfo? = null
+            private set
+
+        /**
+         * Calls [listener] with each update, on a background thread: the notification, the
+         * spoken turns and the picture-in-picture window. Null means updates stopped.
+         */
+        fun listen(listener: (NavInfo?) -> Unit) {
+            listeners += listener
+        }
+
+        fun stopListening(listener: (NavInfo?) -> Unit) {
+            listeners -= listener
+        }
+
+        private fun publish(info: NavInfo?) {
+            latest = info
+            listeners.forEach { runCatching { it(info) } }
+        }
     }
 }

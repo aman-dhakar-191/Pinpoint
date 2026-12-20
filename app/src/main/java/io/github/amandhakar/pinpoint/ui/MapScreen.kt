@@ -78,6 +78,9 @@ interface MapActions : PlaceDetailsActions {
     fun clearPin()
     fun endNavigation()
 
+    /** Mutes or unmutes the spoken turns, for this and later trips. */
+    fun toggleNavMute()
+
     fun openSearch()
     fun closeSearch()
     fun searchChanged(query: String)
@@ -141,6 +144,11 @@ fun MapOverlay(
     liveActions: LiveActions,
     meetupActions: MeetupActions,
 ) {
+    if (state.inPip) {
+        // The mini window while navigating in another app: just the next turn.
+        PipTurnView(state)
+        return
+    }
     val snackbar = remember { SnackbarHostState() }
     val message = state.message
     val messageText = message?.let { stringResource(it.text) }
@@ -197,6 +205,13 @@ fun MapOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 16.dp, bottom = 112.dp),
+            )
+            NavMuteButton(
+                muted = state.navMuted,
+                onClick = actions::toggleNavMute,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 112.dp),
             )
         } else {
             Column(

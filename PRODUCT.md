@@ -30,6 +30,12 @@ location. It's installed from the private app store
   The pin card shows the name, address and distance.
 - **Start** gives turn-by-turn navigation in the chosen **travel mode**: Car, Two-wheeler or
   Walk (cycling is left out because Google doesn't route cycling in India).
+- **Spoken turns** say how far each turn is ("In 130 metres, turn left onto Road No. 2"), again
+  at about 1 km and 300 m on long stretches (200 m walking), and "Turn left now" at the turn.
+  Google's voice keeps only its traffic and new-route alerts. A **mute** button on the navigation
+  screen silences both, shows **Muted** in red, and is remembered for later trips.
+- **Mini window**: leaving Pinpoint while navigating shrinks it to a picture-in-picture window
+  with the next turn's arrow, distance and words, and the time left.
 - **Recent destinations** in search, and **saved places** (Home, Work and your own) as chips
   under the search bar; kept on the phone only.
 - **Live Updates** on Android 16: navigation and live sharing show as a status bar chip; older
@@ -90,7 +96,7 @@ location. It's installed from the private app store
 ```
 MainActivity ── Compose UI: MapScreen, SearchPanel, LiveViews, MeetupViews, SavedViews
   └─ PinpointMap ── Navigation SDK (it draws the map too; there is no separate Maps SDK)
-nav/ ── Guide (start and stop guidance), TravelMode, NavNotification (Live Updates)
+nav/ ── Guide (start and stop guidance), TravelMode, NavNotification (Live Updates), VoiceGuide + Turns (spoken turns)
 places/ ── PlaceSearch (Places API (New), Android geocoder fallback), Recent and Saved places
 location/ ── LocationFinder, LocationAccess
 live/ ── LiveCloud (Firebase Realtime Database), LiveShareService (foreground location service),

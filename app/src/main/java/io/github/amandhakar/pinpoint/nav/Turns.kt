@@ -1,0 +1,184 @@
+package io.github.amandhakar.pinpoint.nav
+
+import kotlin.math.roundToInt
+
+/** What kind of turn a step is, which picks the arrow and the short "now" words. */
+enum class TurnKind {
+    LEFT, RIGHT, SLIGHT_LEFT, SLIGHT_RIGHT, SHARP_LEFT, SHARP_RIGHT,
+    U_TURN, ROUNDABOUT, STRAIGHT, DEPART,
+    DESTINATION, DESTINATION_LEFT, DESTINATION_RIGHT,
+    OTHER;
+
+    val isDestination: Boolean get() = this == DESTINATION || this == DESTINATION_LEFT || this == DESTINATION_RIGHT
+
+    companion object {
+        /** Where the Navigation SDK keeps its maneuver constants. */
+        private val MANEUVER_CLASSES = listOf(
+            "com.google.android.libraries.mapsplatform.turnbyturn.model.Maneuver",
+            "com.google.android.libraries.navigation.Maneuver",
+        )
+
+        /**
+         * The Navigation SDK's maneuver constants by name, read once. Matching on names keeps
+         * Pinpoint working when an SDK update adds or renumbers maneuvers.
+         */
+        private val names: Map<Int, String> by lazy {
+            val holder = MANEUVER_CLASSES.firstNotNullOfOrNull { runCatching { Class.forName(it) }.getOrNull() }
+            runCatching {
+                holder?.fields
+                    ?.filter { it.type == Int::class.javaPrimitiveType }
+                    ?.associate { it.getInt(null) to it.name }
+            }.getOrNull() ?: emptyMap()
+        }
+
+        fun ofManeuver(maneuver: Int?): TurnKind = ofName(maneuver?.let { names[it] })
+
+        /** [name] is a Maneuver constant's name, such as TURN_SLIGHT_LEFT or ROUNDABOUT_LEFT_CLOCKWISE. */
+        fun ofName(name: String?): TurnKind {
+            val n = name ?: return OTHER
+            return when {
+                n.startsWith("DESTINATION") -> when {
+                    n.endsWith("LEFT") -> DESTINATION_LEFT
+                    n.endsWith("RIGHT") -> DESTINATION_RIGHT
+                    else -> DESTINATION
+                }
+                n == "DEPART" -> DEPART
+                n.startsWith("ROUNDABOUT") -> ROUNDABOUT
+                n.contains("U_TURN") -> U_TURN
+                n.contains("SHARP_LEFT") -> SHARP_LEFT
+                n.contains("SHARP_RIGHT") -> SHARP_RIGHT
+                n.contains("SLIGHT_LEFT") || n.contains("KEEP_LEFT") || n.contains("FORK_LEFT") ||
+                    n.contains("RAMP_LEFT") || n.contains("MERGE_LEFT") -> SLIGHT_LEFT
+                n.contains("SLIGHT_RIGHT") || n.contains("KEEP_RIGHT") || n.contains("FORK_RIGHT") ||
+                    n.contains("RAMP_RIGHT") || n.contains("MERGE_RIGHT") -> SLIGHT_RIGHT
+                n.contains("LEFT") -> LEFT
+                n.contains("RIGHT") -> RIGHT
+                n.contains("STRAIGHT") || n.contains("NAME_CHANGE") || n.contains("CONTINUE") -> STRAIGHT
+                else -> OTHER
+            }
+        }
+    }
+}
+
+/** A distance as it's spoken: metres, or kilometres from 1 km. */
+data class SpokenDistance(val metres: Int?, val km: Double?)
+
+/**
+ * Rounds [meters] for speech: to 10 m below 200 m (so it matches the banner), to 50 m below
+ * 500 m, to 100 m below 1 km, then to half a kilometre, and whole kilometres from 10 km.
+ */
+fun spokenDistance(meters: Int): SpokenDistance {
+    val m = meters.coerceAtLeast(0)
+    val rounded = when {
+        m < 200 -> ((m / 10.0).roundToInt() * 10).coerceAtLeast(10)
+        m < 500 -> (m / 50.0).roundToInt() * 50
+        m < 1000 -> (m / 100.0).roundToInt() * 100
+        else -> -1
+    }
+    if (rounded in 1..999) return SpokenDistance(rounded, null)
+    val km = if (m < 10_000) (m / 500.0).roundToInt() / 2.0 else (m / 1000.0).roundToInt().toDouble()
+    return SpokenDistance(null, km.coerceAtLeast(1.0))
+}
+
+/** What to say for a step, worked out by [TurnAnnouncer]. */
+sealed class Announcement {
+    /** "In 130 metres, turn left onto Road No. 2". */
+    data class Ahead(val meters: Int, val thenKind: TurnKind?) : Announcement()
+
+    /** "Turn left now", near the turn. */
+    data class Now(val thenKind: TurnKind?) : Announcement()
+
+    /** The step's own words, such as "Head north on Road No. 2" at the start. */
+    data object Plain : Announcement()
+}
+
+/**
+ * Decides when to speak a turn, without spamming: once when a new step starts (with the
+ * distance), again at about 1 km and 300 m out on long steps (200 m walking), and a short
+ * "now" right at the turn. A reminder is skipped when the last one was close to it.
+ */
+class TurnAnnouncer {
+    private var stepKey: String? = null
+    private var lastDistance = Int.MAX_VALUE
+    private var lastSpoken: Int? = null
+    private var saidNow = false
+
+    /** Forget the current step, for a new route or the end of guidance. */
+    fun reset() {
+        stepKey = null
+        lastDistance = Int.MAX_VALUE
+        lastSpoken = null
+        saidNow = false
+    }
+
+    /**
+     * Called on each update (about once a second). [key] tells steps apart (the instruction),
+     * [distance] is metres to the turn, [nextKind] and [nextGap] are the step after it and how
+     * far that one is after this turn, when known.
+     */
+    fun update(
+        key: String,
+        kind: TurnKind,
+        distance: Int,
+        walking: Boolean,
+        nextKind: TurnKind? = null,
+        nextGap: Int? = null,
+    ): Announcement? {
+        // A new step, or the same words again further on (two steps alike in a row).
+        val newStep = key != stepKey || distance > lastDistance + NEW_STEP_JUMP_M
+        lastDistance = distance
+        if (newStep) {
+            stepKey = key
+            lastSpoken = null
+            saidNow = false
+        }
+        val now = if (walking) NOW_WALK_M else NOW_DRIVE_M
+        val then = nextKind?.takeIf { nextGap != null && nextGap <= (if (walking) THEN_WALK_M else THEN_DRIVE_M) }
+
+        if (newStep && kind == TurnKind.DEPART) {
+            saidNow = true
+            lastSpoken = distance
+            return Announcement.Plain
+        }
+        if (saidNow) return null
+        if (distance <= now) {
+            saidNow = true
+            val last = lastSpoken
+            lastSpoken = distance
+            // Already told within a short way of the turn: the "now" would only repeat it.
+            if (last != null && last <= now * 2) return null
+            return Announcement.Now(then)
+        }
+        val reminders = if (walking) WALK_REMINDERS_M else DRIVE_REMINDERS_M
+        if (newStep) {
+            // Far away: wait for the first reminder rather than reading out a long distance.
+            if (distance > reminders.first() * FIRST_SPEAK_FACTOR) return null
+            lastSpoken = distance
+            return Announcement.Ahead(distance, then)
+        }
+        // The closest reminder we're within. Each says the distance once, unless the last words
+        // were already near it.
+        val at = reminders.lastOrNull { distance <= it } ?: return null
+        val last = lastSpoken
+        if (last != null && last <= at * GAP_FACTOR) return null
+        lastSpoken = distance
+        return Announcement.Ahead(distance, then)
+    }
+
+    companion object {
+        const val NOW_DRIVE_M = 60
+        const val NOW_WALK_M = 20
+        val DRIVE_REMINDERS_M = listOf(1000, 300)
+        val WALK_REMINDERS_M = listOf(200)
+        const val THEN_DRIVE_M = 100
+        const val THEN_WALK_M = 30
+
+        /** A new step this much beyond the first reminder waits for it. */
+        const val FIRST_SPEAK_FACTOR = 1.5
+
+        /** A reminder at distance d is skipped if the last one was under d × this. */
+        const val GAP_FACTOR = 1.5
+
+        const val NEW_STEP_JUMP_M = 80
+    }
+}
