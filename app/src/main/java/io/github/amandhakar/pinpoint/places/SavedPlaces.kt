@@ -43,7 +43,8 @@ object Saved {
     ): List<SavedPlace> {
         val point = place.point ?: return list
         val cleanLabel = clean(label) ?: clean(place.name) ?: return list
-        val stored = place.copy(placeId = null)
+        // Google's place id is kept (its terms allow that), so the card can show photos and details.
+        val stored = place.copy(placeId = place.placeId?.takeIf { it.isNotBlank() })
         if (kind != SavedKind.OTHER) {
             return sorted(list.filterNot { it.kind == kind } + SavedPlace(newId(), kind, cleanLabel, stored))
         }
@@ -108,7 +109,8 @@ object Saved {
                     .put("name", saved.place.name)
                     .put("address", saved.place.address ?: "")
                     .put("lat", saved.point.lat)
-                    .put("lng", saved.point.lng),
+                    .put("lng", saved.point.lng)
+                    .apply { saved.place.placeId?.let { put("placeId", it) } },
             )
         }
     }.toString()
@@ -123,6 +125,7 @@ object Saved {
                 name = o.optString("name"),
                 address = o.optString("address").takeIf { it.isNotBlank() },
                 point = Point(o.getDouble("lat"), o.getDouble("lng")),
+                placeId = o.optString("placeId").takeIf { it.isNotBlank() },
             )
             SavedPlace(
                 id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null,

@@ -45,7 +45,7 @@ fun savedTitle(saved: SavedPlace): String = when (saved.kind) {
 
 /** The place to drop a pin at for [saved], named as the saved place. */
 fun SavedPlace.asPin(title: String): Place =
-    Place(name = title, address = place.address ?: place.name.takeIf { it != title }, point = point)
+    Place(name = title, address = place.address ?: place.name.takeIf { it != title }, point = point, placeId = place.placeId)
 
 @Composable
 fun SavedIcon(

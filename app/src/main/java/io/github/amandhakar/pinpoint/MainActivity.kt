@@ -70,6 +70,8 @@ import io.github.amandhakar.pinpoint.places.MapLink
 import io.github.amandhakar.pinpoint.places.OwnLandmark
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.PlaceSearch
+import io.github.amandhakar.pinpoint.places.PlaceDetailsFinder
+import io.github.amandhakar.pinpoint.places.PlacePhoto
 import io.github.amandhakar.pinpoint.places.RecentPlaces
 import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.SavedKind
@@ -113,6 +115,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private lateinit var guide: Guide
     private lateinit var finder: LocationFinder
     private lateinit var search: PlaceSearch
+    private lateinit var placeDetails: PlaceDetailsFinder
     private lateinit var recent: RecentPlaces
     private lateinit var saved: SavedPlaces
     private val state = PinpointState()
@@ -170,15 +173,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 else -> dropPin(position, name = null)
             }
         }
-        map.onPlaceTap = { position, name ->
+        map.onPlaceTap = { position, name, placeId ->
             if (state.driverMarking) pickLandmarkSpot(Point(position.latitude, position.longitude), name)
-            else dropPin(position, name)
+            else dropPin(position, name, placeId = placeId)
         }
         guide = Guide(this, this)
         // Guidance started before Android rebuilt this screen is still running: pick it up.
         guide.resume()
         finder = LocationFinder(this)
         search = PlaceSearch(this)
+        placeDetails = PlaceDetailsFinder(this, search)
         recent = RecentPlaces(this)
         state.recentPlaces = recent.load()
         saved = SavedPlaces(this)
@@ -569,19 +573,26 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     // --- Pin, search and navigation ---------------------------------------------------------
 
-    private fun dropPin(position: LatLng, name: String?, address: String? = null) {
+    private fun dropPin(position: LatLng, name: String?, address: String? = null, placeId: String? = null) {
         if (state.phase != NavPhase.IDLE) return
         // A new pin somewhere else isn't the meetup spot any more.
         if (state.meetupRouteSpot?.toLatLng() != position) clearMeetupRoutes()
         state.pin = position
         state.pinName = name
         state.pinAddress = address
+        state.pinPlaceId = placeId
+        state.pinDetails = null
+        state.pinDetailsProblem = null
+        state.pinDetailsBusy = false
         state.droppedAPin = true
         map.setPin(position)
         updatePinDistance()
+        placeId?.let(::loadPinDetails)
         if (address == null) {
             search.describe(Point(position.latitude, position.longitude)) { place ->
                 if (place == null || state.pin != position) return@describe
+                // Google's own name and address for the place came first: keep them.
+                if (state.pinDetails?.address != null) return@describe
                 if (state.pinName == null) {
                     state.pinName = place.name.takeIf { it.isNotBlank() }
                     state.pinAddress = place.address
@@ -591,6 +602,43 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             }
         }
     }
+
+    /**
+     * Photos, rating, hours and more for the pinned place. Only asked when a place's card opens,
+     * and once per place while the app runs (see PlaceDetailsFinder).
+     */
+    private fun loadPinDetails(placeId: String) {
+        state.pinDetailsBusy = true
+        state.pinDetailsProblem = null
+        placeDetails.details(placeId) { result ->
+            if (state.pinPlaceId != placeId) return@details
+            state.pinDetailsBusy = false
+            when (result) {
+                is PlaceDetailsFinder.Result.Found -> {
+                    val d = result.details
+                    state.pinDetails = d.takeIf { it.hasAnything }
+                    // Google's name beats a map label (which can carry a second script) or a geocoder
+                    // guess. A saved place keeps the name it was saved under.
+                    val pin = state.pin
+                    val isSaved = pin != null && Saved.at(state.savedPlaces, Point(pin.latitude, pin.longitude)) != null
+                    if (!isSaved) d.name?.let { state.pinName = it }
+                    d.address?.let { state.pinAddress = it }
+                }
+                PlaceDetailsFinder.Result.LimitReached -> state.pinDetailsProblem = R.string.details_limit
+                PlaceDetailsFinder.Result.Failed -> state.pinDetailsProblem = R.string.details_failed
+                PlaceDetailsFinder.Result.Unavailable -> Unit
+            }
+        }
+    }
+
+    override fun retryPinDetails() {
+        state.pinPlaceId?.let(::loadPinDetails)
+    }
+
+    override fun cachedPhoto(photo: PlacePhoto) = placeDetails.cachedPhoto(photo)
+
+    override fun loadPhoto(photo: PlacePhoto, onResult: (PlaceDetailsFinder.PhotoResult) -> Unit) =
+        placeDetails.photo(photo, onResult)
 
     private fun updatePinDistance() {
         val pin = state.pin ?: return
@@ -604,6 +652,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.pinName = null
         state.pinAddress = null
         state.pinDistance = null
+        state.pinPlaceId = null
+        state.pinDetails = null
+        state.pinDetailsProblem = null
+        state.pinDetailsBusy = false
         map.setPin(null)
     }
 
@@ -675,7 +727,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             }
             closeSearch()
             val position = LatLng(point.lat, point.lng)
-            dropPin(position, found.name, found.address)
+            dropPin(position, found.name, found.address, found.placeId)
             map.moveTo(position, MY_LOCATION_ZOOM)
         }
     }
@@ -684,7 +736,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun savePin(kind: SavedKind, label: String) {
         val pin = state.pin ?: return
-        val place = Place(state.pinName ?: getString(R.string.dropped_pin), state.pinAddress, Point(pin.latitude, pin.longitude))
+        val place = Place(state.pinName ?: getString(R.string.dropped_pin), state.pinAddress, Point(pin.latitude, pin.longitude), state.pinPlaceId)
         val before = Saved.at(state.savedPlaces, place.point!!)
         // Saving a saved place under another kind moves it rather than keeping both.
         val others = if (before != null && before.kind != kind) Saved.remove(state.savedPlaces, before.id) else state.savedPlaces
@@ -723,7 +775,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
         val pin = saved.asPin(title)
         val position = LatLng(saved.point.lat, saved.point.lng)
-        dropPin(position, pin.name, pin.address)
+        dropPin(position, pin.name, pin.address, saved.place.placeId)
         map.moveTo(position, MY_LOCATION_ZOOM)
     }
 
@@ -736,7 +788,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val pin = saved.asPin(title)
         closeSearch()
         val position = LatLng(saved.point.lat, saved.point.lng)
-        dropPin(position, pin.name, pin.address)
+        dropPin(position, pin.name, pin.address, saved.place.placeId)
         map.moveTo(position, MY_LOCATION_ZOOM)
         startNavigation()
     }
@@ -796,7 +848,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         askForNotificationsOnce()
         val name = state.pinName ?: getString(R.string.dropped_pin)
         if (state.pinName != null) {
-            state.recentPlaces = recent.add(Place(name, state.pinAddress, Point(pin.latitude, pin.longitude)))
+            state.recentPlaces = recent.add(Place(name, state.pinAddress, Point(pin.latitude, pin.longitude), state.pinPlaceId))
         }
         heading = name to Point(pin.latitude, pin.longitude)
         state.phase = NavPhase.ROUTING
@@ -1698,6 +1750,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                         point = spot.point,
                         rating = spot.rating,
                         ratings = spot.ratings,
+                        placeId = spot.placeId,
                         distances = starts.map { (name, point) -> name to distanceMeters(point, spot.point) },
                     )
                 }
@@ -1719,7 +1772,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         if (state.phase != NavPhase.IDLE) return
         state.meetupOpen = false
         val position = spot.point.toLatLng()
-        dropPin(position, spot.name, spot.address)
+        dropPin(position, spot.name, spot.address, spot.placeId)
         if (!withRoutes || !state.meetupRoutesOn) {
             map.moveTo(position, MY_LOCATION_ZOOM)
             return

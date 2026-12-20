@@ -43,8 +43,8 @@ class PinpointMap(private val view: NavigationView) {
     /** Set by the screen: someone long-pressed the map here. */
     var onLongPress: (LatLng) -> Unit = {}
 
-    /** Set by the screen: someone tapped a named place on the map (a shop, a landmark). */
-    var onPlaceTap: (position: LatLng, name: String) -> Unit = { _, _ -> }
+    /** Set by the screen: someone tapped a named place on the map (a shop, a landmark), with Google's id for it. */
+    var onPlaceTap: (position: LatLng, name: String, placeId: String?) -> Unit = { _, _, _ -> }
 
     init {
         view.setNavigationUiEnabled(false)
@@ -58,7 +58,7 @@ class PinpointMap(private val view: NavigationView) {
             ready.uiSettings.isMyLocationButtonEnabled = false
             ready.uiSettings.isMapToolbarEnabled = false
             ready.setOnMapLongClickListener { onLongPress(it) }
-            ready.setOnPoiClickListener { poi -> onPlaceTap(poi.latLng, poi.name) }
+            ready.setOnPoiClickListener { poi -> onPlaceTap(poi.latLng, poi.name, poi.placeId?.takeIf { it.isNotBlank() }) }
             applyPadding()
             applyMyLocation()
             applyPin()

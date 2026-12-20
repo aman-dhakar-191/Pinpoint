@@ -151,6 +151,13 @@ class PlaceSearch(private val context: Context) {
     fun postBlocking(path: String, body: String, fieldMask: String): String =
         request("POST", "$PLACES/$path", body, fieldMask)
 
+    /**
+     * A Places API (New) GET of [path], such as "places/ID", on the calling thread. For
+     * [PlaceDetailsFinder]. Throws [PlacesUnavailable] when the key isn't allowed.
+     */
+    fun getBlocking(path: String, fieldMask: String?): String =
+        request("GET", "$PLACES/$path", body = null, fieldMask = fieldMask)
+
     /** A name and address for a spot on the map, or null. */
     fun describe(point: Point, onResult: (Place?) -> Unit) {
         executor.execute {

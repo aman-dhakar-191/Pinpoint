@@ -23,6 +23,8 @@ data class Spot(
     val point: Point,
     val rating: Double? = null,
     val ratings: Int? = null,
+    /** Google's place id, so the pin card can show the spot's photos and details. */
+    val placeId: String? = null,
 )
 
 /**
@@ -83,9 +85,9 @@ object Meetup {
             .toString()
     }
 
-    /** Only what the spot list shows. Rating and ratings count make this Nearby Search Enterprise. */
+    /** Only what the spot list shows (the id is free). Rating and ratings count make this Nearby Search Enterprise. */
     const val NEARBY_FIELDS =
-        "places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.businessStatus"
+        "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.businessStatus"
 
     /** Open places from a places:searchNearby response. */
     fun nearbySpots(json: String): List<Spot> {
@@ -103,6 +105,7 @@ object Meetup {
                 point = Point(location.getDouble("latitude"), location.getDouble("longitude")),
                 rating = if (p.has("rating")) p.optDouble("rating") else null,
                 ratings = if (p.has("userRatingCount")) p.optInt("userRatingCount") else null,
+                placeId = p.optString("id").takeIf { it.isNotBlank() },
             )
         }
     }
