@@ -205,7 +205,8 @@ class PinpointAgentTools : AgentToolService() {
         description = "Finds places by name or address (Google Places, or the phone's geocoder as a fallback). The " +
             "user's saved places that match come first, marked saved (so \"office\" or \"home\" finds theirs). Returns " +
             "up to 5 results with a place_id to pass to start_navigation. Searches everywhere unless near is given; " +
-            "it never uses the phone's location by itself.",
+            "it never uses the phone's location by itself. Hyderabad metro pillar numbers work (\"pillar C1440\"); " +
+            "Google doesn't list every pillar, and nothing is guessed for a missing one.",
         inputSchema = schema {
             string("query", "What to look for, such as \"Charminar\" or \"petrol pump Gachibowli\"", required = true)
             string("near", "Optional \"lat,lng\" to prefer results around, for example from where_am_i")
@@ -449,7 +450,7 @@ class PinpointAgentTools : AgentToolService() {
         name = "landmark_for",
         title = "Landmark to tell the driver",
         description = "The best-known landmark near a destination, for telling an auto, Rapido or cab driver where " +
-            "exactly to go: a flyover, bridge, metro or railway station, mall, theatre, temple or named junction within " +
+            "exactly to go: a metro pillar, flyover, bridge, metro or railway station, mall, theatre, temple or named junction within " +
             "450 m, with its distance and a ready line such as \"Balanagar Flyover, then 200 m left, Maithri Theatre\" " +
             "in English, Telugu and Hindi. Give place_id from search_place or list_saved_places, or \"lat,lng\". Left " +
             "and right assume the rider comes from where the phone is now (or from); without a start it gives a " +

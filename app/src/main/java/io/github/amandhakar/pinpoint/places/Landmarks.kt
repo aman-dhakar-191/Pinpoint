@@ -30,6 +30,7 @@ enum class LandmarkKind(val key: String) {
     RAIL("railway_station"),
     BUS_STATION("bus_station"),
     BUS_STOP("bus_stop"),
+    PILLAR("metro_pillar"),
     JUNCTION("junction"),
     MALL("mall"),
     THEATRE("theatre"),
@@ -422,6 +423,7 @@ object Landmarks {
                 LandmarkKind.JUNCTION -> 3.3
                 LandmarkKind.UNDERPASS -> 3.2
                 LandmarkKind.BUS_STOP -> 2.2
+                LandmarkKind.PILLAR -> 4.0
                 else -> 3.0 + typeBonus
             }
         }
@@ -447,6 +449,10 @@ object Landmarks {
     /** One the user marked on the map as a landmark: it comes first. */
     const val MARKED_BONUS = 5.0
 
+    /** A metro pillar this close pins the spot down better than any landmark, so it gets [PILLAR_BONUS]. */
+    const val PILLAR_CLOSE_M = 60.0
+    const val PILLAR_BONUS = 2.5
+
     /**
      * The best landmarks for [dest], best first. [destName] keeps the destination itself out ("Maithri
      * Theatre" isn't a landmark for Maithri Theatre). [from] is where the rider is coming from, for left and
@@ -468,6 +474,10 @@ object Landmarks {
             if (withPicked.none { sameLandmark(it, p) }) withPicked.add(p.copy(source = LandmarkSource.YOURS))
         }
         withPicked.addAll(own)
+        // Of the metro pillars only the nearest is worth offering, and none when the destination is one itself.
+        val toPillar = destName != null && Pillars.fromName(destName) != null
+        val nearestPillar = withPicked.filter { it.kind == LandmarkKind.PILLAR }.minByOrNull { distanceMeters(it.point, dest) }
+        withPicked.removeAll { it.kind == LandmarkKind.PILLAR && (toPillar || it !== nearestPillar) }
         return withPicked.mapNotNull { l ->
             val near = nearestPoint(l, dest)
             val d = distanceMeters(near, dest)
@@ -482,7 +492,7 @@ object Landmarks {
                 l.source == LandmarkSource.SAVED -> SAVED_BONUS
                 wasPicked -> PICKED_BONUS
                 else -> 0.0
-            }
+            } + if (l.kind == LandmarkKind.PILLAR && d <= PILLAR_CLOSE_M) PILLAR_BONUS else 0.0
             val score = fame(l) - d / METERS_PER_POINT + bonus
             RankedLandmark(l, near, d, directions(from, near, dest), score, wasPicked)
         }
@@ -492,6 +502,8 @@ object Landmarks {
     }
 
     private fun isDestination(l: Landmark, d: Double, destName: String?): Boolean {
+        // Right beside a pillar is exactly what a driver wants to hear; "is the destination" doesn't apply.
+        if (l.kind == LandmarkKind.PILLAR) return false
         if (destName != null && similar(l.name, destName) && d < 200) return true
         // "Sri Maithri Theatre" for "Maithri Theatre": one name inside the other, close by. Not for roads, so a
         // pin called "Balanagar" still gets Balanagar Flyover.

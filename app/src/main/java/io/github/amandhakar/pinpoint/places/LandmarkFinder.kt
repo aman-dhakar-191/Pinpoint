@@ -66,14 +66,25 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             else -> background.async { fetchGoogle(center)?.also { cache.put(context, key, GOOGLE, it) } }
         }
 
+        // Metro pillars, only for destinations along a metro line. Without them the answer is still good,
+        // so a failure or a used-up cap isn't reported.
+        val pillarJob: Deferred<List<Landmark>?>? = cache.get(context, key, PILLAR)?.let { CompletableDeferred<List<Landmark>?>(it) }
+            ?: if (BuildConfig.MAPS_API_KEY.isNotEmpty() && !placesOff && nearMetro(dest) && search.spendPillarSearch()) {
+                background.async { fetchPillars(center)?.also { cache.put(context, key, PILLAR, it) } }
+            } else {
+                null
+            }
+
         val started = System.currentTimeMillis()
         val osm = withTimeoutOrNull(budgetMs) { osmJob.await() }
         val left = (budgetMs - (System.currentTimeMillis() - started)).coerceAtLeast(500)
         val google = googleJob?.let { job -> withTimeoutOrNull(left) { job.await() } }
+        val pillarTime = (budgetMs - (System.currentTimeMillis() - started)).coerceAtLeast(500)
+        val pillars = pillarJob?.let { job -> withTimeoutOrNull(pillarTime) { job.await() } }.orEmpty()
         if (osm == null) gaps.add(LandmarkGap.OSM_FAILED)
         if (googleJob != null && google == null) gaps.add(if (placesOff) LandmarkGap.GOOGLE_OFF else LandmarkGap.GOOGLE_FAILED)
 
-        val found = osm.orEmpty() + google.orEmpty()
+        val found = osm.orEmpty() + google.orEmpty() + pillars
         val options = Landmarks.rank(
             found, dest, destName, from,
             picked = memory.pickedNear(context, dest),
@@ -121,6 +132,21 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             kotlin.math.abs(l.point.lat - dest.lat) < 0.05 && kotlin.math.abs(l.point.lng - dest.lng) < 0.05 &&
                 distanceMeters(Landmarks.nearestPoint(l, dest), dest) <= reach
         }
+    }
+
+    /** Whether a built metro station in the city file is within [METRO_REACH_M] of [dest]. */
+    private fun nearMetro(dest: Point): Boolean {
+        val city = bundledCities(context).firstOrNull { it.covers(dest) } ?: return false
+        return city.landmarks.any {
+            it.kind == LandmarkKind.METRO && !it.name.contains("(u/c)") && distanceMeters(it.point, dest) <= METRO_REACH_M
+        }
+    }
+
+    private fun fetchPillars(center: Point): List<Landmark>? = try {
+        Pillars.landmarks(Pillars.parseHits(search.postBlocking("places:searchText", Pillars.aroundBody(center), Pillars.FIELDS)))
+    } catch (e: Exception) {
+        Log.w(TAG, "Metro pillar lookup failed", e)
+        null
     }
 
     private fun spendGoogle(): Boolean {
@@ -199,6 +225,9 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         private const val TAG = "PinpointLandmarks"
         private const val OSM = "osm"
         private const val GOOGLE = "google"
+        private const val PILLAR = "pillar"
+        /** Stations are about 1 km apart, so anywhere along a line is this close to one. */
+        private const val METRO_REACH_M = 1_000.0
         private const val APP_PREFS = "pinpoint"
         private const val KEY_QUOTA = "quota_landmarks"
         private const val OSM_BACKOFF_MS = 60_000L
@@ -244,6 +273,13 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
             }
             cities = read
             return read
+        }
+
+        /** Landmarks the user marked and named as a metro pillar that matches [code]: theirs to trust first. */
+        fun markedPillars(context: Context, code: Pillars.Code): List<Place> = memory.marked(context).mapNotNull { l ->
+            val named = Pillars.fromName(l.name) ?: Pillars.parseQuery(l.name) ?: return@mapNotNull null
+            if (named.number != code.number || (code.line != null && named.line != null && named.line != code.line)) return@mapNotNull null
+            Place(l.name, "Your landmark", l.point)
         }
 
         /** Used today out of the daily cap, for the settings screen. */
@@ -332,7 +368,8 @@ private class LandmarkMemory {
         storeMarked(context, marked(context).filterNot { it.name == landmark.name && distanceMeters(it.point, landmark.point) < 30 })
     }
 
-    private fun marked(context: Context): List<Landmark> =
+    @Synchronized
+    fun marked(context: Context): List<Landmark> =
         Landmarks.fromJson(runCatching { JSONArray(prefs(context).getString(KEY_MARKED, "[]")) }.getOrNull())
             .map { it.copy(source = LandmarkSource.MARKED) }
 

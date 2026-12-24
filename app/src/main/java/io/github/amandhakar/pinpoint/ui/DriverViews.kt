@@ -97,6 +97,7 @@ fun landmarkKindLabel(kind: LandmarkKind): Int = when (kind) {
     LandmarkKind.RAIL -> R.string.landmark_rail
     LandmarkKind.BUS_STATION -> R.string.landmark_bus_station
     LandmarkKind.BUS_STOP -> R.string.landmark_bus_stop
+    LandmarkKind.PILLAR -> R.string.landmark_pillar
     LandmarkKind.JUNCTION -> R.string.landmark_junction
     LandmarkKind.MALL -> R.string.landmark_mall
     LandmarkKind.THEATRE -> R.string.landmark_theatre

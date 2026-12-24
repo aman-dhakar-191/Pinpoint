@@ -91,6 +91,11 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
   other. Your saved places near the destination are offered too, and you can still type what to
   say for one place ("Behind Ratnadeep supermarket"). A landmark you show or say to a driver ranks
   first near there next time. See [Landmarks](#landmarks-tell-the-driver).
+- **Metro pillar numbers**: search "pillar C1440" (or just "C1440") to drop a pin on that pillar,
+  and Tell the driver offers the nearest pillar for places along a metro line, first when it's
+  within 60 m. Pillars come from Google Places, which lists many Hyderabad pillars but not all;
+  OpenStreetMap has none. A number Google doesn't have isn't guessed: mark it on the map as your
+  own landmark and search finds it.
 - **AI agents** (off by default, gear in the search bar): agent apps can find places, list and
   save places (`save_place`), get travel time and distance (`route_eta`, no live traffic; it
   counts against Meetup's 60 routes a day), get the landmark and line to tell a driver
