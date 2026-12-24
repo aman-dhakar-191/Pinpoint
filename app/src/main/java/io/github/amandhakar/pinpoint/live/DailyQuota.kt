@@ -35,6 +35,12 @@ data class DailyQuota(val day: String, val used: Int) {
         const val LANDMARK_SEARCHES_PER_DAY = 20
 
         /**
+         * Metro pillar lookups (searching a pillar number, and the pillars near a Tell the driver
+         * destination by a metro line) bill as Text Search Pro. 30 a day is at most 900 a month a phone.
+         */
+        const val PILLAR_SEARCHES_PER_DAY = 30
+
+        /**
          * Place details on the pin card bill as Place Details Enterprise + Atmosphere, 1,000 free a
          * month. Each place is asked once per app run. 30 a day is at most 900 a month a phone.
          */

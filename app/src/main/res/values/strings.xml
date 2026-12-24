@@ -48,6 +48,7 @@
     <string name="search_hint">Search for a place</string>
     <string name="search_recent">Recent</string>
     <string name="search_no_results">No places found</string>
+    <string name="search_no_pillar">No pillar with that number was found. Pinpoint doesn\'t guess where a pillar is.</string>
     <string name="search_failed">Search didn\'t work. Check your connection and try again.</string>
     <string name="search_clear_recent">Clear recent places</string>
     <string name="back">Back</string>
@@ -495,6 +496,7 @@
     <string name="landmark_rail">Railway station</string>
     <string name="landmark_bus_station">Bus station</string>
     <string name="landmark_bus_stop">Bus stop</string>
+    <string name="landmark_pillar">Metro pillar</string>
     <string name="landmark_junction">Junction</string>
     <string name="landmark_mall">Mall</string>
     <string name="landmark_theatre">Theatre</string>

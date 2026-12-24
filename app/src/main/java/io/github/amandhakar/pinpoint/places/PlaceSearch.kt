@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.amandhakar.pinpoint.BuildConfig
+import io.github.amandhakar.pinpoint.live.DailyQuota
 import io.github.amandhakar.pinpoint.live.Meetup
 import io.github.amandhakar.pinpoint.live.MeetupRoutes
 import io.github.amandhakar.pinpoint.live.PlanRoute
@@ -47,7 +48,12 @@ class PlaceSearch(private val context: Context) {
         val count = ++searchCount
         executor.execute {
             val result = try {
-                if (placesWorks) autocomplete(query, near) else geocode(query, near)
+                val pillar = Pillars.parseQuery(query)
+                when {
+                    !placesWorks -> geocode(query, near)
+                    pillar != null -> pillarSearch(query, pillar, near) ?: autocomplete(query, near)
+                    else -> autocomplete(query, near)
+                }
             } catch (e: PlacesUnavailable) {
                 Log.w(TAG, "Places search unavailable, using the geocoder: ${e.message}")
                 placesWorks = false
@@ -166,6 +172,40 @@ class PlaceSearch(private val context: Context) {
         }
     }
 
+    /**
+     * A pillar by its number: autocomplete doesn't find pillars, Text Search does. The user's own marked
+     * pillars come first. Null when today's lookups are used up, to fall back to an ordinary search.
+     */
+    private fun pillarSearch(query: String, code: Pillars.Code, near: Point?): List<Place>? {
+        val own = LandmarkFinder.markedPillars(context, code)
+        val key = query.trim().lowercase()
+        pillarResults[key]?.let { return own + it }
+        if (!spendPillarSearch()) return own.ifEmpty { null }
+        val body = Pillars.searchBody(query, code, near)
+        val found = try {
+            Pillars.results(code, Pillars.parseHits(request("POST", "$PLACES/places:searchText", body, Pillars.FIELDS)))
+        } catch (e: PlacesUnavailable) {
+            Log.w(TAG, "Pillar search unavailable: ${e.message}")
+            return own.ifEmpty { null }
+        } catch (e: IOException) {
+            if (own.isEmpty()) throw e
+            return own
+        }
+        if (pillarResults.size >= MAX_PILLAR_RESULTS) pillarResults.clear()
+        pillarResults[key] = found
+        return own + found
+    }
+
+    /** Counts one metro pillar lookup against today's cap; false when it's used up. */
+    fun spendPillarSearch(): Boolean = synchronized(pillarResults) {
+        val prefs = context.getSharedPreferences("pinpoint", Context.MODE_PRIVATE)
+        val today = java.time.LocalDate.now().toString()
+        val quota = DailyQuota.parse(prefs.getString("quota_pillars", null))
+        if (!quota.allows(today, 1, DailyQuota.PILLAR_SEARCHES_PER_DAY)) return false
+        prefs.edit().putString("quota_pillars", quota.spend(today, 1).encode()).apply()
+        true
+    }
+
     private fun autocomplete(query: String, near: Point?): List<Place> {
         val json = request("POST", "$PLACES/places:autocomplete", PlacesJson.autocompleteBody(query, sessionToken, near), fieldMask = null)
         return PlacesJson.suggestions(json)
@@ -249,6 +289,10 @@ class PlaceSearch(private val context: Context) {
     private companion object {
         const val TAG = "PinpointSearch"
         const val PLACES = "https://places.googleapis.com/v1"
+        const val MAX_PILLAR_RESULTS = 50
+
+        /** Pillar searches answered in this run of the app, so typing one again costs nothing. */
+        val pillarResults = java.util.concurrent.ConcurrentHashMap<String, List<Place>>()
 
         fun newToken() = UUID.randomUUID().toString()
     }

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
+import io.github.amandhakar.pinpoint.places.Pillars
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.SavedKind
@@ -190,7 +191,8 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                 if (!showRecent && problem != null) {
                     item { Note(stringResource(problem)) }
                 } else if (!showRecent && places.isEmpty() && !state.searchBusy && state.searchQuery.length >= 2) {
-                    item { Note(stringResource(R.string.search_no_results)) }
+                    val none = if (Pillars.parseQuery(state.searchQuery) != null) R.string.search_no_pillar else R.string.search_no_results
+                    item { Note(stringResource(none)) }
                 }
                 items(places) { place ->
                     PlaceRow(
