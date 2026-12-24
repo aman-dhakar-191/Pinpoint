@@ -63,7 +63,7 @@ class PillarsTest {
 
         val options = Landmarks.rank(found, dest, "Corner Flat", from = null)
         assertEquals(listOf("Metro pillar C1452", "Ameerpet"), options.map { it.landmark.name })
-        assertEquals("Next to Metro pillar C1452", DriverLine.build(options[0], null, DriverLang.EN).replace("At ", "Next to "))
+        assertEquals("At Metro pillar C1452", DriverLine.build(options[0], null, DriverLang.EN))
 
         // Searched for a pillar itself: no other pillar is a useful landmark for it.
         val toPillar = Landmarks.rank(found, dest, "Metro pillar C1451", from = null)
