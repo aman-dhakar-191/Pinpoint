@@ -45,6 +45,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
@@ -445,7 +447,7 @@ private fun SearchBar(onClick: () -> Unit, onSettings: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = onSettings) {
-                Icon(painterResource(R.drawable.ic_agent), contentDescription = stringResource(R.string.agent_open))
+                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.agent_open))
             }
         }
     }
@@ -643,6 +645,17 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                 Icon(Icons.Rounded.Person, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.driver_open), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        // Dragging the card up does the same; the button is there to be seen.
+        if (!open && state.pinPlaceId != null) {
+            TextButton(
+                onClick = { open = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Rounded.Info, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.pin_details_button))
             }
         }
     }

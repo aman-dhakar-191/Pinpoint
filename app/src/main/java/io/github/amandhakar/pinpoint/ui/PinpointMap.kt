@@ -47,6 +47,9 @@ class PinpointMap(private val view: NavigationView) {
     /** Where the camera was last asked to go, for a map that isn't ready yet. */
     private var wantedCamera: Pair<LatLng, Float>? = null
     private var dark = false
+    /** You dragged or zoomed the map, so it shouldn't jump to you any more on its own. */
+    var movedByHand = false
+        private set
     private var guiding = false
     /** What each friend's marker was last drawn with: initials, colour and whether it's old. */
     private val friendIcons = mutableMapOf<String, String>()
@@ -66,6 +69,9 @@ class PinpointMap(private val view: NavigationView) {
             applyStyle()
             ready.uiSettings.isMyLocationButtonEnabled = false
             ready.uiSettings.isMapToolbarEnabled = false
+            ready.setOnCameraMoveStartedListener { reason ->
+                if (reason == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) movedByHand = true
+            }
             ready.setOnMapLongClickListener { onLongPress(it) }
             ready.setOnPoiClickListener { poi -> onPlaceTap(poi.latLng, poi.name, poi.placeId?.takeIf { it.isNotBlank() }) }
             applyPadding()

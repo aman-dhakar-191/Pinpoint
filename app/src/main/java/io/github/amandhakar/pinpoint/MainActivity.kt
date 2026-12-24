@@ -143,7 +143,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private val state = PinpointState()
     private val prefs by lazy { getSharedPreferences("pinpoint", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
+    /** A fresh fix has been shown since this screen opened. */
     private var centredOnMe = false
+    private var centringTries = 0
+    private val retryCentring = Runnable { centreOnMe() }
     /** Holds the map, so it can sit inside the system bars while guiding and under them otherwise. */
     private lateinit var mapHolder: FrameLayout
     private var barInsets = Insets.NONE
@@ -242,6 +245,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
         state.showHint = prefs.getBoolean(KEY_SHOW_HINT, true)
         loadMeetupPeople()
+
+        // Open where you were last time, not on all of India, until a fix arrives.
+        lastSeen()?.let { map.moveTo(it, MY_LOCATION_ZOOM) }
 
         // The location card explains why before anything is asked.
         refreshLocation()
@@ -576,14 +582,46 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             showRationale = shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION),
         )
         map.showMyLocation(access != LocationAccess.NONE)
-        if (access != LocationAccess.NONE && state.locationOn && !centredOnMe) {
-            centredOnMe = true
-            finder.lastKnown()?.let { map.moveTo(it.toLatLng(), MY_LOCATION_ZOOM) }
-            finder.current { fresh ->
-                if (fresh != null && state.phase == NavPhase.IDLE && state.pin == null) map.moveTo(fresh.toLatLng(), MY_LOCATION_ZOOM)
+        if (!centredOnMe) centreOnMe()
+        updatePinDistance()
+    }
+
+    /**
+     * Moves the map to you when the screen opens. A fix can take a while, so it asks again a few
+     * times, and stops as soon as you move the map yourself or pick a place.
+     */
+    private fun centreOnMe() {
+        handler.removeCallbacks(retryCentring)
+        if (state.access == LocationAccess.NONE || !finder.isLocationOn() || !free()) return
+        finder.lastKnown()?.let { showMe(it.toLatLng()) }
+        finder.current { fresh ->
+            if (centredOnMe || !free()) return@current
+            if (fresh != null) {
+                centredOnMe = true
+                showMe(fresh.toLatLng())
+            } else if (++centringTries < CENTRING_TRIES) {
+                handler.removeCallbacks(retryCentring)
+                handler.postDelayed(retryCentring, CENTRING_RETRY_MS)
             }
         }
-        updatePinDistance()
+    }
+
+    private fun free() = !map.movedByHand && state.pin == null && state.phase == NavPhase.IDLE
+
+    private fun showMe(position: LatLng) {
+        map.moveTo(position, MY_LOCATION_ZOOM)
+        rememberSeen(position)
+    }
+
+    private fun rememberSeen(position: LatLng) {
+        prefs.edit().putString(KEY_LAST_SEEN, "${position.latitude},${position.longitude}").apply()
+    }
+
+    private fun lastSeen(): LatLng? {
+        val parts = prefs.getString(KEY_LAST_SEEN, null)?.split(",") ?: return null
+        val lat = parts.getOrNull(0)?.toDoubleOrNull() ?: return null
+        val lng = parts.getOrNull(1)?.toDoubleOrNull() ?: return null
+        return LatLng(lat, lng)
     }
 
     /** Where this phone is, as far as is known right now. */
@@ -2460,6 +2498,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     override fun onStop() {
+        if (state.access != LocationAccess.NONE) finder.lastKnown()?.let { rememberSeen(it.toLatLng()) }
         navigationView.onStop()
         super.onStop()
     }
@@ -2523,6 +2562,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val KEY_SOS_ON = "sos_on"
         private const val KEY_SHOW_HINT = "show_hint"
+        private const val KEY_LAST_SEEN = "last_seen"
+        private const val CENTRING_TRIES = 6
+        private const val CENTRING_RETRY_MS = 2_000L
         private const val KEY_MEETUP_PEOPLE = "meetup_people"
         private const val KEY_LIVE_GOAL = "live_goal"
         private const val KEY_FOLLOWING = "following"
