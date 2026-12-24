@@ -12,6 +12,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,8 +71,8 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         // Metro pillars, only for destinations along a metro line. Without them the answer is still good,
         // so a failure or a used-up cap isn't reported.
         val pillarJob: Deferred<List<Landmark>?>? = cache.get(context, key, PILLAR)?.let { CompletableDeferred<List<Landmark>?>(it) }
-            ?: if (BuildConfig.MAPS_API_KEY.isNotEmpty() && !placesOff && nearMetro(dest) && search.spendPillarSearch()) {
-                background.async { fetchPillars(center)?.also { cache.put(context, key, PILLAR, it) } }
+            ?: if (BuildConfig.MAPS_API_KEY.isNotEmpty() && !placesOff && nearMetro(dest) && search.spendPillarSearch(Pillars.LINES.size)) {
+                background.async { fetchPillars(key, center) }
             } else {
                 null
             }
@@ -142,11 +144,19 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         }
     }
 
-    private fun fetchPillars(center: Point): List<Landmark>? = try {
-        Pillars.landmarks(Pillars.parseHits(search.postBlocking("places:searchText", Pillars.aroundBody(center), Pillars.FIELDS)))
-    } catch (e: Exception) {
-        Log.w(TAG, "Metro pillar lookup failed", e)
-        null
+    /** One request per corridor, side by side. Kept for the cell only when all of them answered. */
+    private suspend fun fetchPillars(cell: String, center: Point): List<Landmark>? = coroutineScope {
+        val answers = Pillars.LINES.map { line ->
+            async {
+                runCatching {
+                    Pillars.parseHits(search.postBlocking("places:searchText", Pillars.aroundBody(center, line), Pillars.FIELDS))
+                }.onFailure { Log.w(TAG, "Metro pillar lookup failed", it) }.getOrNull()
+            }
+        }.awaitAll()
+        if (answers.all { it == null }) return@coroutineScope null
+        val found = Pillars.landmarks(answers.filterNotNull().flatten())
+        if (answers.none { it == null }) cache.put(context, cell, PILLAR, found)
+        found
     }
 
     private fun spendGoogle(): Boolean {
@@ -225,7 +235,7 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         private const val TAG = "PinpointLandmarks"
         private const val OSM = "osm"
         private const val GOOGLE = "google"
-        private const val PILLAR = "pillar"
+        private const val PILLAR = "pillar2"
         /** Stations are about 1 km apart, so anywhere along a line is this close to one. */
         private const val METRO_REACH_M = 1_000.0
         private const val APP_PREFS = "pinpoint"

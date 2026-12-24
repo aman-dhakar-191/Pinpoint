@@ -23,7 +23,7 @@ object Pillars {
     data class Hit(val id: String?, val name: String, val address: String?, val point: Point)
 
     private const val WORD = """(?:pillar|piller|pilar)\s*(?:numbers?|num|no)?\s*[.:#-]?\s*"""
-    private const val NUMBER = """(?:([abc])\s*[-.]?\s*)?(\d{1,4})(?![\p{L}\p{N}])"""
+    private const val NUMBER = """(?:([abc])\s*[-.,]?\s*)?(\d{1,4})(?![\p{L}\p{N}])"""
 
     /** "Pillar C1440", "pillar no.1055", "PILLAR NO 1082", anywhere in a text. */
     private val MENTION = Regex(WORD + NUMBER, RegexOption.IGNORE_CASE)
@@ -122,9 +122,15 @@ object Pillars {
     /** Half the side of the box searched around a destination's grid cell, in degrees (about 250 m). */
     private const val BOX_DEG = 0.0023
 
-    /** Looks for the pillars around [center]. */
-    fun aroundBody(center: Point): String = JSONObject()
-        .put("textQuery", "metro pillar number")
+    /** The corridor letters: A is Miyapur to LB Nagar, B is JBS to MGBS, C is Nagole to Raidurg. */
+    val LINES = listOf('A', 'B', 'C')
+
+    /**
+     * Looks for the pillars of one [line] around [center]. Google answers "metro pillar" or "metro pillar
+     * number" with next to nothing, but the same words with a corridor letter bring the pillars there.
+     */
+    fun aroundBody(center: Point, line: Char): String = JSONObject()
+        .put("textQuery", "Metro Pillar Number $line")
         .put("pageSize", 20)
         .put("languageCode", "en")
         .put(
