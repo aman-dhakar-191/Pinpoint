@@ -25,8 +25,15 @@ KEEP_TAGS = {
 }
 
 
+# A metro pillar as OpenStreetMap writes it: "Pillar A1080", "Metro Pillar No. C1450", or a bare "B123" ref.
+PILLAR = re.compile(r"pillar|పిల్లర్|^\s*[ABC]\s*[-.]?\s*\d{1,4}\s*$", re.I)
+
+
 def wanted(tags, is_way):
     t = {k: v for k, v in tags}
+    if any(PILLAR.search(t.get(k, "")) for k in ("name", "name:en", "ref")) or t.get("bridge:support") in ("pillar", "pier"):
+        t["x-pillar-survey"] = "yes"
+        return t
     name = t.get("name")
     highway = t.get("highway")
     if is_way and highway and (("bridge:name" in t) or (name and ROAD_WORDS.search(name))):
@@ -45,6 +52,8 @@ def wanted(tags, is_way):
 
 
 def slim(t):
+    if "x-pillar-survey" in t:
+        return t
     return {k: v for k, v in t.items() if k in KEEP_TAGS}
 
 
