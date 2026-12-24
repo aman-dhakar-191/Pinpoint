@@ -196,13 +196,13 @@ class PlaceSearch(private val context: Context) {
         return own + found
     }
 
-    /** Counts one metro pillar lookup against today's cap; false when it's used up. */
-    fun spendPillarSearch(): Boolean = synchronized(pillarResults) {
+    /** Counts [n] metro pillar requests against today's cap; false when they don't fit in it. */
+    fun spendPillarSearch(n: Int = 1): Boolean = synchronized(pillarResults) {
         val prefs = context.getSharedPreferences("pinpoint", Context.MODE_PRIVATE)
         val today = java.time.LocalDate.now().toString()
         val quota = DailyQuota.parse(prefs.getString("quota_pillars", null))
-        if (!quota.allows(today, 1, DailyQuota.PILLAR_SEARCHES_PER_DAY)) return false
-        prefs.edit().putString("quota_pillars", quota.spend(today, 1).encode()).apply()
+        if (!quota.allows(today, n, DailyQuota.PILLAR_SEARCHES_PER_DAY)) return false
+        prefs.edit().putString("quota_pillars", quota.spend(today, n).encode()).apply()
         true
     }
 

@@ -71,6 +71,26 @@ class PillarsTest {
     }
 
     @Test
+    fun aPillarFurtherOffIsStillOfferedInABusyPlace() {
+        val dest = Point(17.4350, 78.4450)
+        val busy = listOf("One Mall", "Two Theatre", "Three Temple", "Four Hospital").map {
+            Landmark(it, LandmarkKind.MALL, Point(17.4355, 78.4450), LandmarkSource.GOOGLE, reviews = 20_000)
+        }
+        val pillar = Pillars.landmarks(listOf(hit("Metro pillar No.C, 1494", at = Point(17.4360, 78.4450))))
+
+        val options = Landmarks.rank(busy + pillar, dest, "Corner Flat", from = null)
+
+        assertEquals(5, options.size)
+        assertEquals("Metro pillar C1494", options.last().landmark.name)
+    }
+
+    @Test
+    fun looksForEachCorridorByItsLetter() {
+        val queries = Pillars.LINES.map { org.json.JSONObject(Pillars.aroundBody(spot, it)).getString("textQuery") }
+        assertEquals(listOf("Metro Pillar Number A", "Metro Pillar Number B", "Metro Pillar Number C"), queries)
+    }
+
+    @Test
     fun keepsAPillarThroughTheCache() {
         val pillar = Pillars.landmarks(listOf(hit("Metro Pillar Number C1440"))).single()
         assertEquals(pillar, Landmarks.fromJson(Landmarks.toJson(listOf(pillar))).single())
