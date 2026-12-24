@@ -219,6 +219,8 @@ fun MapOverlay(
     CompositionLocalProvider(LocalSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
             if (!guiding) {
+                // The home controls hang from the top; a place's card still comes up from the bottom.
+                val atHome = hasMapsKey && state.pin == null && !picking && !state.driverMarking
                 Column(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -226,20 +228,28 @@ fun MapOverlay(
                         .onSizeChanged {
                             topHeight[0] = it.height
                             report()
-                        }
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        },
                 ) {
-                    state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
-                    if (state.driverMarking) MarkLandmarkBanner(actions)
-                    if (!hasMapsKey) {
-                        InfoCard(
-                            title = stringResource(R.string.missing_key_title),
-                            body = stringResource(R.string.missing_key_body),
-                        )
+                    AnimatedVisibility(
+                        visible = atHome,
+                        enter = slideInVertically(moveSpring()) { -it / 3 } + fadeIn(),
+                        exit = fadeOut(tween(90)),
+                    ) { HomePanel(state, actions, liveActions, meetupActions) }
+                    Column(
+                        (if (atHome) Modifier else Modifier.statusBarsPadding())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
+                        if (state.driverMarking) MarkLandmarkBanner(actions)
+                        if (!hasMapsKey) {
+                            InfoCard(
+                                title = stringResource(R.string.missing_key_title),
+                                body = stringResource(R.string.missing_key_body),
+                            )
+                        }
+                        if (!state.locationCardHidden) LocationCard(state, actions)
                     }
-                    if (!state.locationCardHidden) LocationCard(state, actions)
                 }
 
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -353,7 +363,8 @@ private fun BottomArea(
     ) { shown ->
         val at = lastPin
         when (shown) {
-            BottomMode.DOCK -> HomeDock(state, actions, liveActions, meetupActions)
+            // Home has nothing down here but the re-centre button above; its controls are at the top.
+            BottomMode.DOCK -> Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
             BottomMode.PIN -> if (at != null) {
                 Column {
                     state.live?.let { live ->
@@ -391,10 +402,27 @@ private fun BottomSheetSurface(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/** Search, saved places, Meetup and Friends, all under the thumb. */
+/** A panel hanging from the top edge, under the status bar. */
 @Composable
-private fun HomeDock(state: PinpointState, actions: MapActions, liveActions: LiveActions, meetupActions: MeetupActions) {
-    BottomSheetSurface {
+private fun TopPanelSurface(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.statusBarsPadding().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
+    }
+}
+
+/** Search, saved places, Meetup and Friends, in one card at the top. */
+@Composable
+private fun HomePanel(state: PinpointState, actions: MapActions, liveActions: LiveActions, meetupActions: MeetupActions) {
+    TopPanelSurface {
         if (state.showHint) {
             Text(
                 stringResource(R.string.long_press_hint),
