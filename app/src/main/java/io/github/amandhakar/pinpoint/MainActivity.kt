@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.libraries.navigation.CustomControlPosition
 import com.google.android.libraries.navigation.NavigationView
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -106,6 +107,8 @@ import io.github.amandhakar.pinpoint.ui.Regroup
 import io.github.amandhakar.pinpoint.ui.SpotUi
 import io.github.amandhakar.pinpoint.ui.StopUi
 import io.github.amandhakar.pinpoint.ui.MapOverlay
+import io.github.amandhakar.pinpoint.ui.NavControls
+import io.github.amandhakar.pinpoint.ui.END_UNDO_MS
 import io.github.amandhakar.pinpoint.ui.NavPhase
 import io.github.amandhakar.pinpoint.ui.PinpointMap
 import io.github.amandhakar.pinpoint.ui.PinpointState
@@ -219,7 +222,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         if (LiveCloud.available) {
             LiveShareService.onStopped = ::onSharingStopped
             LiveStore.load(this)?.let { beginLive(it) }
-            if (savedInstanceState == null) handleJoinLink(intent)
+            if (savedInstanceState == null) {
+                handleJoinLink(intent)
+                handleEndGroup(intent)
+            }
         }
         // Navigation an agent got ready, from its notification. Give the map and location a moment first.
         // The same for a map link another app opened Pinpoint with.
@@ -235,6 +241,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         super.onNewIntent(intent)
         setIntent(intent)
         handleJoinLink(intent)
+        handleEndGroup(intent)
         handleAgentNavigate(intent)
         handleMapLink(intent)
     }
@@ -866,7 +873,41 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         guide.navigateTo(pin, name)
     }
 
-    override fun endNavigation() = guide.stop()
+    /** End waits a few seconds with Undo, so one stray tap doesn't lose the trip. */
+    override fun endNavigation() {
+        if (state.phase != NavPhase.GUIDING) {
+            guide.stop()
+            return
+        }
+        if (state.endingNav) return
+        state.endingNav = true
+        handler.postDelayed(finishEnd, END_UNDO_MS)
+    }
+
+    override fun keepNavigating() {
+        handler.removeCallbacks(finishEnd)
+        state.endingNav = false
+    }
+
+    private val finishEnd = Runnable {
+        state.endingNav = false
+        guide.stop()
+    }
+
+    /** Back while navigating: shrink to the mini window, or just leave. Guidance goes on either way. */
+    override fun leaveWhileNavigating() {
+        val shrunk = pipSupported && runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)
+        if (!shrunk) moveTaskToBack(true)
+    }
+
+    /** Puts End, mute and the group bar in the Navigation SDK's bottom-start slot (see NavControls). */
+    private fun showNavControls() {
+        val controls = ComposeView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setContent { PinpointTheme { NavControls(state, this@MainActivity, this@MainActivity) } }
+        }
+        navigationView.setCustomControl(controls, CustomControlPosition.BOTTOM_START_BELOW)
+    }
 
     override fun toggleNavMute() {
         val muted = !state.navMuted
@@ -937,6 +978,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         map.setMeetPoint(null)
         map.setPadding(0, 0, 0, 0)
         map.enterGuidance()
+        keepNavigating()
+        state.groupOpen = false
+        showNavControls()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         state.navArrived = false
         updatePip()
@@ -956,6 +1000,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.phase = NavPhase.IDLE
         publishPlan(force = true)
         clearPin()
+        keepNavigating()
+        state.groupOpen = false
+        navigationView.setCustomControl(null, CustomControlPosition.BOTTOM_START_BELOW)
         map.leaveGuidance()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         state.navArrived = arrived
@@ -1027,6 +1074,13 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         if (!LiveCloud.available || state.live?.code == code) return
         state.liveProblem = null
         state.liveDialog = LiveDialog.Join(ShareCode.pretty(code))
+    }
+
+    /** The leader's "End for everyone" in the sharing notification: ask here before ending. */
+    private fun handleEndGroup(intent: Intent?) {
+        if (intent?.action != ACTION_END_GROUP) return
+        intent.action = null // Don't ask again after a rotation or a return to the app.
+        if (state.live != null) chooseLive(LiveDialog.EndGroup)
     }
 
     override fun openLive() {
@@ -1273,6 +1327,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             )
         }.sortedWith(compareBy({ !it.byLeader }, { !it.mine }, { it.name.lowercase() }))
         state.live = current.copy(
+            loaded = true,
             friends = friends,
             following = following,
             myEtaAt = myEtaAt(),
@@ -2085,6 +2140,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         lastSession = null
         map.setMeetPoint(null)
         state.live = null
+        state.groupOpen = false
+        state.liveFolded = false
+        if (state.liveDialog == LiveDialog.EndGroup) state.liveDialog = null
         if (live != null && live.sharing && stopService) LiveShareService.stop(live.code, live.isOwner)
         LiveStore.clear(this)
         if (live != null && message != null) state.say(message)
@@ -2150,6 +2208,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     companion object {
         /** Navigation an agent got ready: [EXTRA_LAT], [EXTRA_LNG], [EXTRA_NAME] and [EXTRA_MODE]. */
         const val ACTION_AGENT_NAVIGATE = "io.github.amandhakar.pinpoint.AGENT_NAVIGATE"
+        /** Opens the question before ending the group for everyone. */
+        const val ACTION_END_GROUP = "io.github.amandhakar.pinpoint.END_GROUP"
         const val EXTRA_LAT = "lat"
         const val EXTRA_LNG = "lng"
         const val EXTRA_NAME = "name"

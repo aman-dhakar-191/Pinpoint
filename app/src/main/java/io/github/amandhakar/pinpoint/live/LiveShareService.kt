@@ -49,6 +49,8 @@ class LiveShareService : Service() {
     private var listener: LocationListenerCompat? = null
     private var lastWriteAt = 0L
     private var unwatch: (() -> Unit)? = null
+    /** Whether stopping from the notification must ask first, because others would lose the group. */
+    private var asksToEnd = false
     private var groupWatch: GroupWatch? = null
     private var lastSession: LiveSession? = null
     private var lastPoint: Point? = null
@@ -98,33 +100,9 @@ class LiveShareService : Service() {
         manager?.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.live_channel), NotificationManager.IMPORTANCE_LOW),
         )
-        val open = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val stop = PendingIntent.getService(
-            this, 1,
-            Intent(this, LiveShareService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val until = DateFormat.getTimeFormat(this).format(Date(live.expiresAt))
-        val notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_live)
-            .setContentTitle(
-                getString(R.string.live_notification_title),
-            )
-            .setContentText(getString(R.string.live_notification_body, until))
-            .setContentIntent(open)
-            .addAction(0, getString(R.string.live_stop), stop)
-            .setCategory(NotificationCompat.CATEGORY_LOCATION_SHARING)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            // A Live Update on Android 16: a "Sharing" chip in the status bar while it's on.
-            .setRequestPromotedOngoing(true)
-            .setShortCriticalText(getString(R.string.live_notification_short))
-            .build()
+        // A leader's Stop asks first until the group is known to have nobody else in it.
+        asksToEnd = live.isOwner
+        val notification = sharingNotification(live, asksToEnd)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         return try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
@@ -134,6 +112,47 @@ class LiveShareService : Service() {
             Log.w(TAG, "Couldn't start sharing", e)
             false
         }
+    }
+
+    private fun sharingNotification(live: ActiveLive, askFirst: Boolean): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        // Ending for everyone needs a yes, which only a screen can ask for.
+        val stop = if (askFirst) {
+            PendingIntent.getActivity(
+                this, 2,
+                Intent(this, MainActivity::class.java)
+                    .setAction(MainActivity.ACTION_END_GROUP)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        } else {
+            PendingIntent.getService(
+                this, 1,
+                Intent(this, LiveShareService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val until = DateFormat.getTimeFormat(this).format(Date(live.expiresAt))
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_live)
+            .setContentTitle(
+                getString(R.string.live_notification_title),
+            )
+            .setContentText(getString(R.string.live_notification_body, until))
+            .setContentIntent(open)
+            .addAction(0, getString(if (askFirst) R.string.live_end_for_all else R.string.live_stop), stop)
+            .setCategory(NotificationCompat.CATEGORY_LOCATION_SHARING)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            // A Live Update on Android 16: a "Sharing" chip in the status bar while it's on.
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(getString(R.string.live_notification_short))
+            .build()
     }
 
     @SuppressLint("MissingPermission") // Checked just before.
@@ -228,6 +247,7 @@ class LiveShareService : Service() {
         unwatch = LiveCloud.watch(live.code, onChange = { session ->
             if (session != null && groupWatch === watch) {
                 lastSession = session
+                updateStopAction(live, session, id)
                 val now = System.currentTimeMillis()
                 watch.update(session, now).forEach(::tell)
                 // Tells each sender this phone got their SOS, for their "reached N of M".
@@ -236,6 +256,20 @@ class LiveShareService : Service() {
                 checkAllIn(session)
             }
         }, onDenied = {})
+    }
+
+    /** For the leader: Stop sharing while alone, End for everyone (which asks) once others join. */
+    private fun updateStopAction(live: ActiveLive, session: LiveSession, id: String) {
+        if (!live.isOwner) return
+        val others = session.members.any { it.uid != id }
+        if (others == asksToEnd) return
+        asksToEnd = others
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        try {
+            manager.notify(NOTIFICATION_ID, sharingNotification(live, others))
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Couldn't update the sharing notification", e)
+        }
     }
 
     private fun tell(event: GroupEvent) {

@@ -50,6 +50,8 @@ data class LiveUi(
     val expiresAt: Long,
     /** Everyone else in the group whose location is in, by name. */
     val friends: List<Friend> = emptyList(),
+    /** Whether the group's details have arrived yet, so [friends] can be trusted. */
+    val loaded: Boolean = false,
     /** Whom you are following, by user id. */
     val following: String? = null,
     /** When you expect to arrive, while you navigate to a friend or the middle. */
@@ -194,6 +196,9 @@ sealed interface LiveDialog {
     /** The leader picks how far anyone may drift. */
     data object Gap : LiveDialog
 
+    /** The leader confirms ending the group for everyone. */
+    data object EndGroup : LiveDialog
+
     /** Send a quick status such as "5 min away". */
     data object Status : LiveDialog
 
@@ -226,6 +231,12 @@ class PinpointState {
     var phase by mutableStateOf(NavPhase.IDLE)
     /** No spoken turns while navigating (the mute button). Kept between trips. */
     var navMuted by mutableStateOf(false)
+    /** End was pressed: navigation stops in a few seconds unless Undo is pressed. */
+    var endingNav by mutableStateOf(false)
+    /** The full group card is open over the map, from its one-line bar. */
+    var groupOpen by mutableStateOf(false)
+    /** The group card was folded to its one-line bar. */
+    var liveFolded by mutableStateOf(false)
     /** Shrunk to the picture-in-picture window while navigating. */
     var inPip by mutableStateOf(false)
     /** The next turn while navigating, for the picture-in-picture window. */

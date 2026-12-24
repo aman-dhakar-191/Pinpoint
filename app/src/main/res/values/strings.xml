@@ -536,4 +536,28 @@
     <string name="price_moderate">Moderate</string>
     <string name="price_expensive">Expensive</string>
     <string name="price_very_expensive">Very expensive</string>
+
+    <!-- While navigating: Undo after End -->
+    <string name="nav_undo_end">Undo end</string>
+
+    <!-- The group card folded to one line -->
+    <string name="group_bar_sos">SOS from %1$s</string>
+    <string name="group_bar_my_sos">Your SOS is out</string>
+    <string name="group_bar_far">%1$s is past the gap</string>
+    <string name="group_bar_you_far">You\'re past the gap</string>
+    <string name="live_fold">Fold the group card</string>
+    <string name="live_end_first">End navigation to follow or go somewhere else.</string>
+
+    <!-- Asking before the leader ends the group -->
+    <string name="live_end_confirm_title">End sharing for everyone?</string>
+    <string name="live_end_confirm_names">%1$s will lose the group. Nobody will see each other any more.</string>
+    <string name="live_end_confirm_all">Everyone who joined will lose the group.</string>
+    <string name="live_stop_confirm_title">Stop sharing?</string>
+    <string name="live_stop_confirm_body">Nobody has joined yet. Your code stops working.</string>
+    <string name="live_keep_sharing">Keep sharing</string>
+
+    <!-- The pin card as a sheet -->
+    <string name="pin_expand">Show photos and details</string>
+    <string name="pin_collapse">Hide photos and details</string>
+    <string name="pin_details_button">Photos</string>
 </resources>
