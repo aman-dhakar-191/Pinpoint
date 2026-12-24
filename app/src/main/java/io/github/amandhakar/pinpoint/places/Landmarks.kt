@@ -450,8 +450,11 @@ object Landmarks {
     const val MARKED_BONUS = 5.0
 
     /** A metro pillar this close pins the spot down better than any landmark, so it gets [PILLAR_BONUS]. */
-    const val PILLAR_CLOSE_M = 60.0
+    const val PILLAR_CLOSE_M = 75.0
     const val PILLAR_BONUS = 2.5
+
+    /** The nearest pillar this close is always offered, even when better known places fill the options. */
+    const val PILLAR_SHOW_M = 200.0
 
     /**
      * The best landmarks for [dest], best first. [destName] keeps the destination itself out ("Maithri
@@ -478,7 +481,7 @@ object Landmarks {
         val toPillar = destName != null && Pillars.fromName(destName) != null
         val nearestPillar = withPicked.filter { it.kind == LandmarkKind.PILLAR }.minByOrNull { distanceMeters(it.point, dest) }
         withPicked.removeAll { it.kind == LandmarkKind.PILLAR && (toPillar || it !== nearestPillar) }
-        return withPicked.mapNotNull { l ->
+        val ranked = withPicked.mapNotNull { l ->
             val near = nearestPoint(l, dest)
             val d = distanceMeters(near, dest)
             if (d > MAX_DISTANCE_M) return@mapNotNull null
@@ -498,7 +501,9 @@ object Landmarks {
         }
             .sortedByDescending { it.score }
             .distinctBy { normalize(it.landmark.name) }
-            .take(max)
+        val top = ranked.take(max)
+        val pillar = ranked.firstOrNull { it.landmark.kind == LandmarkKind.PILLAR && it.distanceM <= PILLAR_SHOW_M }
+        return if (pillar == null || pillar in top) top else top + pillar
     }
 
     private fun isDestination(l: Landmark, d: Double, destName: String?): Boolean {
