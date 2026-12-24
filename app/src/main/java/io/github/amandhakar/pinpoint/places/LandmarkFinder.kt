@@ -119,6 +119,9 @@ class LandmarkFinder(private val context: Context, private val search: PlaceSear
         memory.addPick(context, option.landmark.copy(point = option.near, shape = emptyList()))
     }
 
+    /** The user's own line for a destination, available without searching. */
+    fun own(dest: Point): OwnLandmark? = memory.ownFor(context, dest)
+
     fun saveOwn(dest: Point, text: String) = memory.setOwn(context, dest, text)
 
     fun removeOwn(dest: Point) = memory.removeOwn(context, dest)

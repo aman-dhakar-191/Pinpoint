@@ -1,5 +1,14 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +27,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -96,7 +104,7 @@ interface MeetupActions {
 }
 
 /** The planner's sheet: who's coming and from where, and the spots that suit everyone. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
     var kind by rememberSaveable { mutableStateOf(SpotKind.CAFE) }
@@ -138,7 +146,7 @@ fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
                         }
                     }
                     IconButton(onClick = { actions.removeMeetupPerson(person.id) }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.meetup_remove, person.name))
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.meetup_remove, person.name))
                     }
                 }
             }
@@ -154,18 +162,19 @@ fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
                     FilterChip(selected = kind == value, onClick = { kind = value }, label = { Text(stringResource(label)) })
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { actions.findMeetupSpots(kind) }, enabled = !state.meetupBusy && state.meetupSpotsOn) {
-                    Text(stringResource(if (state.meetupSpots.isEmpty()) R.string.meetup_search else R.string.meetup_search_again))
-                }
+            Button(
+                onClick = { actions.findMeetupSpots(kind) },
+                enabled = !state.meetupBusy && state.meetupSpotsOn,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressShrink(),
+            ) {
                 if (state.meetupBusy) {
-                    Spacer(Modifier.width(16.dp))
-                    CircularProgressIndicator(Modifier.size(24.dp))
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
                 }
-                Spacer(Modifier.weight(1f))
-                if (state.meetupPeople.isNotEmpty() || state.meetupSpots.isNotEmpty()) {
-                    TextButton(onClick = actions::clearMeetup) { Text(stringResource(R.string.meetup_clear)) }
-                }
+                Text(stringResource(if (state.meetupSpots.isEmpty()) R.string.meetup_search else R.string.meetup_search_again))
+            }
+            if (state.meetupPeople.isNotEmpty() || state.meetupSpots.isNotEmpty()) {
+                TextButton(onClick = actions::clearMeetup) { Text(stringResource(R.string.meetup_clear)) }
             }
             if (!state.meetupSpotsOn) {
                 Text(stringResource(R.string.meetup_spots_off), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -177,29 +186,48 @@ fun MeetupSheet(state: PinpointState, actions: MeetupActions) {
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
-            state.meetupSpots.forEach { SpotCard(it, state.phase == NavPhase.IDLE, actions) }
+            SnackbarHost(LocalSnackbar.current)
+            // Bring the first result into view when a search comes back.
+            val results = remember { BringIntoViewRequester() }
+            LaunchedEffect(state.meetupSpots) {
+                if (state.meetupSpots.isNotEmpty()) {
+                    delay(100)
+                    results.bringIntoView()
+                }
+            }
+            state.meetupSpots.forEachIndexed { i, spot ->
+                Box(if (i == 0) Modifier.bringIntoViewRequester(results) else Modifier) {
+                    SpotCard(spot, state.phase == NavPhase.IDLE, actions)
+                }
+            }
 
-            HorizontalDivider()
-            Text(stringResource(R.string.meetup_settings), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            SettingSwitch(
-                title = stringResource(R.string.meetup_setting_spots),
-                detail = stringResource(R.string.meetup_setting_spots_detail, state.meetupSpotsUsedToday, DailyQuota.SPOT_SEARCHES_PER_DAY),
-                checked = state.meetupSpotsOn,
-                onChange = actions::setMeetupSpotsOn,
-            )
-            SettingSwitch(
-                title = stringResource(R.string.meetup_setting_routes),
-                detail = stringResource(R.string.meetup_setting_routes_detail, state.meetupRoutesUsedToday, DailyQuota.ROUTES_PER_DAY),
-                checked = state.meetupRoutesOn,
-                onChange = actions::setMeetupRoutesOn,
-            )
-            SettingSwitch(
-                title = stringResource(R.string.meetup_setting_two_wheeler),
-                detail = stringResource(R.string.meetup_setting_two_wheeler_detail),
-                checked = state.meetupExactTwoWheeler,
-                onChange = actions::setExactTwoWheeler,
-                enabled = state.meetupRoutesOn,
-            )
+            var limits by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { limits = !limits }) {
+                Text(stringResource(R.string.meetup_limits))
+                Spacer(Modifier.width(4.dp))
+                Icon(if (limits) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null)
+            }
+            if (limits) {
+                SettingSwitch(
+                    title = stringResource(R.string.meetup_setting_spots),
+                    detail = stringResource(R.string.meetup_setting_spots_detail, state.meetupSpotsUsedToday, DailyQuota.SPOT_SEARCHES_PER_DAY),
+                    checked = state.meetupSpotsOn,
+                    onChange = actions::setMeetupSpotsOn,
+                )
+                SettingSwitch(
+                    title = stringResource(R.string.meetup_setting_routes),
+                    detail = stringResource(R.string.meetup_setting_routes_detail, state.meetupRoutesUsedToday, DailyQuota.ROUTES_PER_DAY),
+                    checked = state.meetupRoutesOn,
+                    onChange = actions::setMeetupRoutesOn,
+                )
+                SettingSwitch(
+                    title = stringResource(R.string.meetup_setting_two_wheeler),
+                    detail = stringResource(R.string.meetup_setting_two_wheeler_detail),
+                    checked = state.meetupExactTwoWheeler,
+                    onChange = actions::setExactTwoWheeler,
+                    enabled = state.meetupRoutesOn,
+                )
+            }
         }
     }
 }
@@ -235,7 +263,7 @@ fun AddMeetupFriendDialog(state: PinpointState, actions: MeetupActions) {
     var name by rememberSaveable { mutableStateOf("") }
     val fallback = stringResource(R.string.meetup_a_friend, state.meetupPeople.size + 1)
     val who = name.trim().ifEmpty { fallback }
-    AlertDialog(
+    ActionSheet(
         onDismissRequest = actions::cancelAddingFriend,
         title = {
             Text(
@@ -268,7 +296,7 @@ fun AddMeetupFriendDialog(state: PinpointState, actions: MeetupActions) {
                     Text(stringResource(R.string.meetup_from_saved), style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         state.savedPlaces.forEach { saved ->
-                            AssistChip(onClick = { actions.addFriendAtSaved(who, saved) }, label = { Text(saved.label) })
+                            AssistChip(onClick = { actions.addFriendAtSaved(who, saved) }, label = { Text(savedTitle(saved)) })
                         }
                     }
                 }

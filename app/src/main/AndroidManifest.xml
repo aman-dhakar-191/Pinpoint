@@ -3,6 +3,8 @@
 
     <!-- The map downloads its tiles, and navigation fetches routes. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To say there's no connection before starting or joining a group. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The blue dot and turn-by-turn navigation. Navigation needs precise location. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -92,6 +94,7 @@
 
         <!-- Turn-by-turn updates from the Navigation SDK, for the navigation notification. -->
         <service android:name=".nav.NavInfoService" android:exported="false" />
+        <receiver android:name=".nav.NavActionReceiver" android:exported="false" />
         <service
             android:name=".live.LiveShareService"
             android:exported="false"

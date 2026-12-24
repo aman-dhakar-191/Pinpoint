@@ -1,8 +1,18 @@
 package io.github.amandhakar.pinpoint.ui
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalView
 import android.icu.text.ListFormatter
 import android.text.format.DateFormat
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,15 +80,13 @@ import io.github.amandhakar.pinpoint.live.GroupWatch
 import io.github.amandhakar.pinpoint.live.SosLogic
 import io.github.amandhakar.pinpoint.live.SosContact
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -164,6 +172,15 @@ interface LiveActions {
     /** The leader sets how far anyone may drift, or no limit. */
     fun setMaxGap(meters: Int?)
     fun stopLive()
+
+    /** Turns Pinpoint's notifications on, so a friend's SOS can reach you. */
+    fun allowNotifications()
+
+    /** Moves the map to someone in the group. */
+    fun showOnMap(uid: String)
+
+    /** Fits everyone in the group on the map. */
+    fun showEveryone()
 }
 
 private const val MAX_NAME = 40
@@ -174,187 +191,246 @@ private fun clockTime(ms: Long): String {
     return remember(ms) { DateFormat.getTimeFormat(context).format(Date(ms)) }
 }
 
-/** The card at the top while you're sharing with a group. */
+/** How old a friend's position is before it shows as old. Pinpoint sends one at least every minute. */
+const val STALE_MS = 3 * 60_000L
+
+/**
+ * The group card. It fills the sheet opened from the group bar. SOS sits below it in a fixed
+ * place (see [GroupSheet]).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions, onFold: (() -> Unit)? = null) {
+fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
     // While navigating, Follow and the like would do nothing, so they're off until End.
     val canGo = state.phase == NavPhase.IDLE
     val until = clockTime(live.expiresAt)
     val friends = live.friends
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    painterResource(R.drawable.ic_group),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        when (friends.size) {
-                            0 -> stringResource(R.string.live_waiting_title)
-                            1 -> stringResource(R.string.live_with, friends[0].name)
-                            else -> pluralStringResource(R.plurals.live_with_group, friends.size - 1, friends[0].name, friends.size - 1)
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        stringResource(R.string.live_until, until),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (onFold != null) {
-                    IconButton(onClick = onFold) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.live_fold))
-                    }
-                }
-            }
-            if (!canGo && friends.isNotEmpty()) {
+    // Ticks so "Updated 6 min ago" stays true while the card is open.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(20_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    // Ending the group for everyone asks first, and stands out in red.
+    val endsAll = live.isOwner && (friends.isNotEmpty() || !live.loaded)
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    stringResource(R.string.live_end_first),
+                    when (friends.size) {
+                        0 -> stringResource(R.string.live_waiting_title)
+                        1 -> stringResource(R.string.live_with, friends[0].name)
+                        else -> pluralStringResource(R.plurals.live_with_group, friends.size - 1, friends[0].name, friends.size - 1)
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    stringResource(R.string.live_until, until),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (live.mySos) {
-                val reach = live.mySosReach
-                val sent = when {
-                    state.sosSending && state.online == false -> stringResource(R.string.sos_waiting_signal)
-                    state.sosSending -> stringResource(R.string.sos_sending)
-                    reach != null && reach.of > 0 && !state.sosRulesOld ->
-                        pluralStringResource(R.plurals.sos_reached, reach.of, reach.seen, reach.of)
-                    else -> stringResource(R.string.sos_you_sent)
+            if (friends.isNotEmpty()) {
+                IconButton(onClick = actions::showEveryone) {
+                    Icon(painterResource(R.drawable.ic_fit), contentDescription = stringResource(R.string.show_everyone))
                 }
-                val texted = state.sosTexted?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.sos_texted_count, it, it) }
-                Banner(listOfNotNull(sent, texted).joinToString(" "), danger = true) {
-                    Row {
-                        TextButton(onClick = actions::textSos) { Text(stringResource(R.string.sos_text)) }
-                        Button(onClick = actions::cancelSos) { Text(stringResource(R.string.sos_ok)) }
+                IconButton(onClick = actions::shareCode) {
+                    Icon(painterResource(R.drawable.ic_group), contentDescription = stringResource(R.string.live_invite))
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.more_options))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    fun pick(action: () -> Unit): () -> Unit = {
+                        menu = false
+                        action()
+                    }
+                    if (live.myStop == null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.live_add_stop)) },
+                            onClick = pick { actions.chooseLive(LiveDialog.AddStop) },
+                        )
+                    } else {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.live_remove_stop)) }, onClick = pick(actions::clearStop))
+                    }
+                    if (live.isOwner && friends.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(R.string.live_gap_button, live.maxGapM?.let { gapText(it) } ?: stringResource(R.string.gap_off)))
+                            },
+                            onClick = pick { actions.chooseLive(LiveDialog.Gap) },
+                        )
+                    }
+                    DropdownMenuItem(text = { Text(stringResource(R.string.show_qr)) }, onClick = pick(actions::showQr))
+                    if (state.sosRemote != false) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(if (state.sosOn) R.string.sos_settings else R.string.sos_try)) },
+                            onClick = pick { actions.chooseLive(LiveDialog.Sos) },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    when {
+                                        !live.isOwner -> R.string.live_leave
+                                        friends.isEmpty() -> R.string.live_stop
+                                        else -> R.string.live_end_for_all
+                                    },
+                                ),
+                                color = if (live.isOwner && friends.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified,
+                            )
+                        },
+                        onClick = pick { if (endsAll) actions.chooseLive(LiveDialog.EndGroup) else actions.stopLive() },
+                    )
+                }
+            }
+        }
+        if (state.online == false) Banner(stringResource(R.string.offline), danger = false) {}
+        if (state.notificationsOff) {
+            Banner(stringResource(R.string.notifications_off), danger = false) {
+                TextButton(onClick = actions::allowNotifications) { Text(stringResource(R.string.turn_on_notifications)) }
+            }
+        }
+        if (!canGo && friends.isNotEmpty()) {
+            Text(
+                stringResource(R.string.live_end_first),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (live.mySos) {
+            val reach = live.mySosReach
+            val sent = when {
+                state.sosSending && state.online == false -> stringResource(R.string.sos_waiting_signal)
+                state.sosSending -> stringResource(R.string.sos_sending)
+                reach != null && reach.of > 0 && !state.sosRulesOld ->
+                    pluralStringResource(R.plurals.sos_reached, reach.of, reach.seen, reach.of)
+                else -> stringResource(R.string.sos_you_sent)
+            }
+            val texted = state.sosTexted?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.sos_texted_count, it, it) }
+            MySosBanner(listOfNotNull(sent, texted).joinToString(" "), actions)
+        }
+        friends.filter { it.sosAt != null }.forEach { friend ->
+            Banner(stringResource(R.string.sos_from, friend.name, clockTime(friend.sosAt!!)), danger = true) {
+                TextButton(onClick = { actions.followFriend(friend.uid) }, enabled = live.following == null && canGo) {
+                    Text(stringResource(R.string.live_follow))
+                }
+            }
+        }
+        live.stops.forEach { StopRow(it, live, actions, canGo) }
+        if (friends.isEmpty()) {
+            Text(
+                stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = actions::showQr, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.show_qr))
+                }
+                Button(onClick = actions::shareCode, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.live_share_code))
+                }
+            }
+        } else {
+            // Each person gets a row; a big group scrolls inside the card.
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(
+                    Modifier
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    friends.forEachIndexed { index, friend ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        FriendRow(friend, live, actions, canGo, now)
                     }
                 }
             }
-            friends.filter { it.sosAt != null }.forEach { friend ->
-                Banner(stringResource(R.string.sos_from, friend.name, clockTime(friend.sosAt!!)), danger = true) {
-                    TextButton(onClick = { actions.followFriend(friend.uid) }, enabled = live.following == null && canGo) {
-                        Text(stringResource(R.string.live_follow))
-                    }
+            val regroup = live.regroup
+            if (regroup == null) {
+                OutlinedButton(
+                    onClick = actions::meetHalfway,
+                    enabled = live.following == null && canGo,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
+                }
+            } else if (regroup != Regroup.AT_YOUR_STOP) {
+                val leader = live.leaderName ?: stringResource(R.string.live_the_leader)
+                OutlinedButton(
+                    onClick = actions::regroup,
+                    enabled = regroup != Regroup.TO_STOP || (live.following == null && canGo),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        when (regroup) {
+                            Regroup.TO_STOP -> stringResource(R.string.live_regroup_at, leader)
+                            Regroup.PUT_UP_STOP -> stringResource(R.string.live_regroup_here)
+                            Regroup.ASK_LEADER -> stringResource(R.string.live_regroup_ask, leader)
+                            Regroup.AT_YOUR_STOP -> ""
+                        },
+                    )
                 }
             }
+            // A preset sends at once; "Write status" opens the rest.
             live.myStatus?.let {
                 Text(
                     stringResource(R.string.live_your_status, it),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
-            live.stops.forEach { StopRow(it, live, actions, canGo) }
-            if (friends.isEmpty()) {
-                Text(
-                    stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 8.dp),
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(R.string.status_on_my_way, R.string.status_5_min, R.string.status_traffic).forEach { preset ->
+                    val text = stringResource(preset)
+                    FilterChip(selected = live.myStatus == text, onClick = { actions.sendStatus(text) }, label = { Text(text) })
+                }
+                AssistChip(
+                    onClick = { actions.chooseLive(LiveDialog.Status) },
+                    label = { Text(stringResource(R.string.status_custom)) },
                 )
-            } else {
-                // Each person gets a row; a big group scrolls inside the card.
-                Column(
-                    Modifier
-                        .padding(top = 8.dp)
-                        .heightIn(max = 280.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    friends.forEachIndexed { index, friend ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        FriendRow(friend, live, actions, canGo)
-                    }
-                }
-                val regroup = live.regroup
-                if (regroup == null) {
-                    OutlinedButton(
-                        onClick = actions::meetHalfway,
-                        enabled = live.following == null && canGo,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    ) {
-                        Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
-                    }
-                } else if (regroup != Regroup.AT_YOUR_STOP) {
-                    val leader = live.leaderName ?: stringResource(R.string.live_the_leader)
-                    OutlinedButton(
-                        onClick = actions::regroup,
-                        enabled = regroup != Regroup.TO_STOP || (live.following == null && canGo),
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    ) {
-                        Text(
-                            when (regroup) {
-                                Regroup.TO_STOP -> stringResource(R.string.live_regroup_at, leader)
-                                Regroup.PUT_UP_STOP -> stringResource(R.string.live_regroup_here)
-                                Regroup.ASK_LEADER -> stringResource(R.string.live_regroup_ask, leader)
-                                Regroup.AT_YOUR_STOP -> ""
-                            },
-                        )
-                    }
-                }
             }
-            FlowRow(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (friends.isNotEmpty()) {
-                    TextButton(onClick = { actions.chooseLive(LiveDialog.Status) }) { Text(stringResource(R.string.live_status)) }
-                }
-                if (live.myStop == null) {
-                    TextButton(onClick = { actions.chooseLive(LiveDialog.AddStop) }) { Text(stringResource(R.string.live_add_stop)) }
+        }
+    }
+}
+
+/** Your own SOS while it's out. Taking it back asks once more, so one stray tap can't. */
+@Composable
+private fun MySosBanner(text: String, actions: LiveActions) {
+    var confirming by remember { mutableStateOf(false) }
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (confirming) {
+                    OutlinedButton(onClick = { confirming = false }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.sos_keep))
+                    }
+                    Button(onClick = actions::cancelSos, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.sos_confirm_ok))
+                    }
                 } else {
-                    TextButton(onClick = actions::clearStop) { Text(stringResource(R.string.live_remove_stop)) }
-                }
-                if (live.isOwner && friends.isNotEmpty()) {
-                    TextButton(onClick = { actions.chooseLive(LiveDialog.Gap) }) {
-                        Text(stringResource(R.string.live_gap_button, live.maxGapM?.let { gapText(it) } ?: stringResource(R.string.gap_off)))
+                    OutlinedButton(onClick = actions::textSos, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.sos_text))
+                    }
+                    Button(onClick = { confirming = true }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.sos_ok))
                     }
                 }
-                // Ending the group for everyone asks first, and stands out in red.
-                val endsAll = live.isOwner && (friends.isNotEmpty() || !live.loaded)
-                TextButton(
-                    onClick = { if (endsAll) actions.chooseLive(LiveDialog.EndGroup) else actions.stopLive() },
-                    colors = if (live.isOwner && friends.isNotEmpty()) {
-                        ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    } else {
-                        ButtonDefaults.textButtonColors()
-                    },
-                ) {
-                    Text(
-                        stringResource(
-                            when {
-                                !live.isOwner -> R.string.live_leave
-                                friends.isEmpty() -> R.string.live_stop
-                                else -> R.string.live_end_for_all
-                            },
-                        ),
-                    )
-                }
-                // Anyone in the group can bring in someone else.
-                if (friends.isEmpty()) {
-                    OutlinedButton(onClick = actions::showQr) {
-                        Icon(painterResource(R.drawable.ic_qr_code), contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.show_qr))
-                    }
-                    Button(onClick = actions::shareCode) { Text(stringResource(R.string.live_share_code)) }
-                } else {
-                    TextButton(onClick = actions::showQr) { Text(stringResource(R.string.show_qr)) }
-                    TextButton(onClick = actions::shareCode) { Text(stringResource(R.string.live_invite)) }
-                }
-                if (state.sosRemote != false) {
-                    TextButton(onClick = { actions.chooseLive(LiveDialog.Sos) }) {
-                        Text(stringResource(if (state.sosOn) R.string.sos_settings else R.string.sos_try))
-                    }
-                }
-                if (friends.isNotEmpty() && !live.mySos && state.sosEnabled) SosButton(actions)
             }
         }
     }
@@ -362,8 +438,7 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions, onFold: (
 
 /** One person: what they're doing, how far away they are, when they'll arrive, and what you can do. */
 @Composable
-private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions, canGo: Boolean) {
-    val now = System.currentTimeMillis()
+private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions, canGo: Boolean, now: Long) {
     val doing = when (friend.goal) {
         LiveGoal.FOLLOW -> when {
             friend.followsYou -> stringResource(R.string.live_friend_following_you)
@@ -375,6 +450,9 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions, canGo:
             ?: stringResource(R.string.live_friend_heading_somewhere)
         null -> null
     }
+    val age = now - friend.updatedAt
+    val stale = friend.updatedAt > 0 && age > STALE_MS
+    val old = if (stale) stringResource(R.string.friend_updated, durationText(age)) else null
     val gap = buildList {
         friend.distanceM?.let { add(distanceText(it)) }
         friend.etaAt?.takeIf { friend.goal != null && it > now }?.let {
@@ -385,39 +463,38 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions, canGo:
         }
     }.joinToString(" · ")
     val gapWarning = live.maxGapM?.takeIf { friend.pastGap }?.let { gapM ->
-        val gap = gapText(gapM)
+        val text = gapText(gapM)
         when {
-            friend.isLeader -> stringResource(R.string.live_you_past_gap, gap)
-            live.isOwner -> stringResource(R.string.live_past_gap_you, gap)
-            else -> stringResource(R.string.live_past_gap_from, gap, live.leaderName.orEmpty())
+            friend.isLeader -> stringResource(R.string.live_you_past_gap, text)
+            live.isOwner -> stringResource(R.string.live_past_gap_you, text)
+            else -> stringResource(R.string.live_past_gap_from, text, live.leaderName.orEmpty())
         }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = stringResource(R.string.stop_show)) { actions.showOnMap(friend.uid) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).alpha(if (stale) 0.6f else 1f)) {
             val tags = listOfNotNull(
                 stringResource(R.string.live_leader).takeIf { friend.isLeader },
                 stringResource(R.string.live_at_stop).takeIf { friend.atStop },
             ).joinToString(" · ")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Their colour on the map, so you can tell whose route is whose.
-                Box(
-                    Modifier
-                        .size(10.dp)
-                        .background(Color(FriendColors.argb(friend.color)), CircleShape),
-                )
+                Box(Modifier.size(10.dp).background(Color(FriendColors.argb(friend.color)), CircleShape))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (tags.isEmpty()) friend.name else "${friend.name} · $tags",
                     style = MaterialTheme.typography.titleSmall,
                 )
             }
+            old?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error) }
             // Announced when it changes, such as someone starting to follow you.
             doing?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
+                Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             if (gap.isNotEmpty()) {
                 Text(gap, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -466,13 +543,11 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions, canGo:
         } else {
             // Read as "Follow Riya", since every row has a Follow button.
             val label = stringResource(R.string.live_follow_name, friend.name)
-            Button(
+            OutlinedButton(
                 onClick = { actions.followFriend(friend.uid) },
                 enabled = live.following == null && canGo,
                 modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label },
             ) {
-                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.live_follow))
             }
         }
@@ -599,15 +674,16 @@ private fun EndGroupDialog(live: LiveUi, actions: LiveActions) {
 @Composable
 private fun SosDialog(state: PinpointState, actions: LiveActions) {
     val remoteOff = state.sosRemote == false
-    AlertDialog(
+    ActionSheet(
         onDismissRequest = actions::closeLiveDialog,
         title = { Text(stringResource(R.string.sos_title)) },
         text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.sos_about))
+                if (state.notificationsOff) {
+                    Text(stringResource(R.string.notifications_off), color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = actions::allowNotifications) { Text(stringResource(R.string.turn_on_notifications)) }
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -643,7 +719,7 @@ private fun SosDialog(state: PinpointState, actions: LiveActions) {
                             )
                         }
                         IconButton(onClick = { actions.removeSosContact(contact) }) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.sos_remove_contact, contact.name))
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.sos_remove_contact, contact.name))
                         }
                     }
                 }
@@ -681,7 +757,7 @@ private fun AddStopDialog(state: PinpointState, actions: LiveActions) {
     val leader = state.live?.isOwner == true
     val reasons = listOf(R.string.stop_reason_waiting, R.string.stop_reason_fuel, R.string.stop_reason_food, R.string.stop_reason_break)
         .map { stringResource(it) }
-    AlertDialog(
+    ActionSheet(
         onDismissRequest = actions::closeLiveDialog,
         title = { Text(stringResource(R.string.add_stop_title)) },
         text = {
@@ -743,7 +819,7 @@ private fun AddStopDialog(state: PinpointState, actions: LiveActions) {
 @Composable
 private fun GapDialog(current: Int?, actions: LiveActions) {
     var picked by rememberSaveable { mutableStateOf(current ?: 0) }
-    AlertDialog(
+    ActionSheet(
         onDismissRequest = actions::closeLiveDialog,
         title = { Text(stringResource(R.string.gap_title)) },
         text = {
@@ -787,23 +863,29 @@ private fun Banner(text: String, danger: Boolean, action: @Composable () -> Unit
 }
 
 /**
- * Sends an SOS after a 2-second hold, so a pocket tap can't. A short tap says how. With a screen
- * reader, its long-press action sends it.
+ * Sends an SOS after a 2-second hold, so a pocket tap can't. It fills as you hold and buzzes when
+ * it starts and when it's sent. A short tap says how. With a screen reader, its long-press action
+ * sends it. [large] is the full-width button in the group sheet; otherwise the small one on the
+ * group bar.
  */
 @Composable
-internal fun SosButton(actions: LiveActions) {
+internal fun SosButton(actions: LiveActions, large: Boolean = false) {
     val scope = rememberCoroutineScope()
     var progress by remember { mutableFloatStateOf(0f) }
     val send by rememberUpdatedState(actions::sendSos)
     val hint by rememberUpdatedState(actions::sosHint)
+    val view = LocalView.current
     val label = stringResource(R.string.sos_hold)
     val sendLabel = stringResource(R.string.sos_send)
+    val red = if (large) Color(0xFFC5221F) else MaterialTheme.colorScheme.errorContainer
+    val ink = if (large) Color.White else MaterialTheme.colorScheme.onErrorContainer
+    val fill = if (large) Color(0x59000000) else MaterialTheme.colorScheme.error.copy(alpha = 0.3f)
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        shape = RoundedCornerShape(20.dp),
+        color = red,
+        contentColor = ink,
+        shape = CircleShape,
         modifier = Modifier
-            .heightIn(min = 48.dp)
+            .then(if (large) Modifier.fillMaxWidth().heightIn(min = 60.dp) else Modifier.heightIn(min = 48.dp))
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 onClick(label = label) { hint(); true }
@@ -812,12 +894,16 @@ internal fun SosButton(actions: LiveActions) {
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     var sent = false
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     val job = scope.launch {
                         val start = System.currentTimeMillis()
                         while (!sent) {
                             progress = ((System.currentTimeMillis() - start) / SOS_HOLD_MS.toFloat()).coerceAtMost(1f)
                             if (progress >= 1f) {
                                 sent = true
+                                view.performHapticFeedback(
+                                    if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS,
+                                )
                                 send()
                             }
                             delay(16)
@@ -830,15 +916,14 @@ internal fun SosButton(actions: LiveActions) {
                 })
             },
     ) {
-        Column(Modifier.width(IntrinsicSize.Max)) {
+        Box(
+            Modifier.drawBehind { drawRect(fill, size = Size(size.width * progress, size.height)) },
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 label,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-            )
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(4.dp).alpha(if (progress > 0f) 1f else 0f),
+                style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = if (large) 18.dp else 12.dp),
             )
         }
     }
@@ -853,7 +938,7 @@ private fun StatusDialog(current: String?, actions: LiveActions) {
     var text by rememberSaveable { mutableStateOf("") }
     val presets = listOf(R.string.status_on_my_way, R.string.status_5_min, R.string.status_traffic, R.string.status_late, R.string.status_here)
         .map { stringResource(it) }
-    AlertDialog(
+    ActionSheet(
         onDismissRequest = actions::closeLiveDialog,
         title = { Text(stringResource(R.string.status_title)) },
         text = {
@@ -861,7 +946,7 @@ private fun StatusDialog(current: String?, actions: LiveActions) {
                 Text(stringResource(R.string.status_body))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     presets.forEach { value ->
-                        FilterChip(selected = text == value, onClick = { text = if (text == value) "" else value }, label = { Text(value) })
+                        FilterChip(selected = current == value, onClick = { actions.sendStatus(value) }, label = { Text(value) })
                     }
                 }
                 OutlinedTextField(
@@ -914,11 +999,12 @@ private fun StartSheet(state: PinpointState, actions: LiveActions) {
     var name by rememberSaveable { mutableStateOf(state.savedName) }
     var minutes by rememberSaveable { mutableIntStateOf(60) }
     val busy = state.liveBusy
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy })
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = actions::closeLiveDialog, sheetState = sheet) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -943,6 +1029,11 @@ private fun StartSheet(state: PinpointState, actions: LiveActions) {
                 }
             }
             Problem(state)
+            if (busy) {
+                TextButton(onClick = actions::closeLiveDialog, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
             Button(
                 enabled = !busy && name.isNotBlank(),
                 onClick = { actions.startSharing(minutes, name.trim(), showQr = false) },
@@ -987,8 +1078,8 @@ private fun JoinDialog(prefill: String, state: PinpointState, actions: LiveActio
     var code by rememberSaveable(prefill) { mutableStateOf(prefill) }
     var name by rememberSaveable { mutableStateOf(state.savedName) }
     val busy = state.liveBusy
-    AlertDialog(
-        onDismissRequest = { if (!busy) actions.closeLiveDialog() },
+    ActionSheet(
+        onDismissRequest = actions::closeLiveDialog,
         title = { Text(stringResource(R.string.join_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1020,7 +1111,7 @@ private fun JoinDialog(prefill: String, state: PinpointState, actions: LiveActio
             ) { Text(stringResource(R.string.join)) }
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = actions::closeLiveDialog) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.cancel)) }
         },
     )
 }
@@ -1056,7 +1147,7 @@ private fun QrDialog(code: String, actions: LiveActions) {
     val link = ShareCode.link(code)
     val pretty = ShareCode.pretty(code)
     val image = remember(link) { QrImage.of(link)?.asImageBitmap() }
-    AlertDialog(
+    ActionSheet(
         onDismissRequest = actions::closeLiveDialog,
         title = { Text(stringResource(R.string.qr_title)) },
         text = {

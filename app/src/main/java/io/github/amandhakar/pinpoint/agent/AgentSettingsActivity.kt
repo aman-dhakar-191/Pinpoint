@@ -19,6 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,17 +58,26 @@ class AgentSettingsActivity : ComponentActivity() {
                         Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Text(stringResource(R.string.agent_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = ::finish) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back))
+                            }
+                            Text(stringResource(R.string.agent_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                        }
+                        // The whole row turns it on and off.
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch) {
+                                on = it
+                                AgentPrefs.setToolsOn(this@AgentSettingsActivity, it)
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Column(Modifier.weight(1f)) {
                                 Text(stringResource(R.string.agent_switch), style = MaterialTheme.typography.titleMedium)
                                 Text(stringResource(R.string.agent_switch_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Spacer(Modifier.width(12.dp))
-                            Switch(checked = on, onCheckedChange = {
-                                on = it
-                                AgentPrefs.setToolsOn(this@AgentSettingsActivity, it)
-                            })
+                            Switch(checked = on, onCheckedChange = null)
                         }
                         Text(stringResource(R.string.agent_tools_list), style = MaterialTheme.typography.bodyMedium)
                         BackgroundLocationRow()

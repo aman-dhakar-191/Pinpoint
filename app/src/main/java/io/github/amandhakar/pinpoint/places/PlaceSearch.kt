@@ -34,7 +34,7 @@ import java.util.concurrent.Executors
  * Naming a spot always uses Android's geocoder.
  */
 class PlaceSearch(private val context: Context) {
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(3) // A slow lookup mustn't hold up typing.
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var placesWorks = BuildConfig.MAPS_API_KEY.isNotEmpty()
     @Volatile private var sessionToken = newToken()

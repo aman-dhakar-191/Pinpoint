@@ -2,9 +2,21 @@ package io.github.amandhakar.pinpoint
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.view.HapticFeedbackConstants
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.graphics.Insets
+import com.google.android.libraries.navigation.ForceNightMode
+import com.google.android.libraries.navigation.StylingOptions
+import io.github.amandhakar.pinpoint.ui.Brand
+import io.github.amandhakar.pinpoint.ui.STALE_MS
+import org.json.JSONArray
+import org.json.JSONObject
 import android.util.Rational
 import com.google.android.libraries.mapsplatform.turnbyturn.model.NavInfo
 import com.google.android.libraries.mapsplatform.turnbyturn.model.NavState
+import io.github.amandhakar.pinpoint.nav.NavActionReceiver
 import io.github.amandhakar.pinpoint.nav.NavInfoService
 import io.github.amandhakar.pinpoint.nav.TurnKind
 import io.github.amandhakar.pinpoint.ui.NavTurnUi
@@ -132,13 +144,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private val prefs by lazy { getSharedPreferences("pinpoint", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private var centredOnMe = false
+    /** Holds the map, so it can sit inside the system bars while guiding and under them otherwise. */
+    private lateinit var mapHolder: FrameLayout
+    private var barInsets = Insets.NONE
 
     private val locationRequest =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             refreshLocation()
         }
     private val notificationRequest =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshNotifications() }
     private val smsRequest =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> state.sosSmsAllowed = allowed }
     private val contactPick =
@@ -161,21 +176,25 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 }
             }
         }
+        val full = { FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
+        mapHolder = FrameLayout(this).apply { addView(navigationView, full()) }
         val root = FrameLayout(this).apply {
-            addView(navigationView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(mapHolder, full())
+            addView(overlay, full())
         }
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        // The map and the Compose screen both draw edge to edge. Compose gets the insets and keeps
+        // its own controls clear; the map only moves inside the bars while the SDK's UI is up.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            barInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            padMap()
+            ViewCompat.dispatchApplyWindowInsets(overlay, insets)
             WindowInsetsCompat.CONSUMED
         }
         setContentView(root)
 
         map = PinpointMap(navigationView)
         map.onLongPress = { position ->
+            navigationView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             val pick = state.meetupPick
             when {
                 state.driverMarking -> pickLandmarkSpot(Point(position.latitude, position.longitude), null)
@@ -184,13 +203,19 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             }
         }
         map.onPlaceTap = { position, name, placeId ->
-            if (state.driverMarking) pickLandmarkSpot(Point(position.latitude, position.longitude), name)
-            else dropPin(position, name, placeId = placeId)
+            val pick = state.meetupPick
+            when {
+                state.driverMarking -> pickLandmarkSpot(Point(position.latitude, position.longitude), name)
+                pick != null && pick.onMap -> addMeetupPerson(pick.name, name, Point(position.latitude, position.longitude))
+                else -> dropPin(position, name, placeId = placeId)
+            }
         }
+        applyNightMode(resources.configuration)
         guide = Guide(this, this)
         state.navMuted = prefs.getBoolean(KEY_NAV_MUTED, false)
         guide.muted = state.navMuted
         NavInfoService.listen(turnListener)
+        NavActionReceiver.onAction = navAction
         showTurn(NavInfoService.latest)
         // Guidance started before Android rebuilt this screen is still running: pick it up.
         guide.resume()
@@ -215,9 +240,11 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         refreshSosChecks()
         state.savedName = LiveStore.savedName(this)
 
+        state.showHint = prefs.getBoolean(KEY_SHOW_HINT, true)
+        loadMeetupPeople()
+
+        // The location card explains why before anything is asked.
         refreshLocation()
-        // Ask once on first launch. After that the card's button asks.
-        if (state.access == LocationAccess.NONE && !askedForLocation()) requestLocation()
 
         if (LiveCloud.available) {
             LiveShareService.onStopped = ::onSharingStopped
@@ -259,6 +286,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val link = data.toString()
         intent.action = null // Don't open it again after a rotation or a return to the app.
         if (MapLink.isShort(link)) {
+            state.say(R.string.map_link_opening)
             expandShortLink(link) { full -> showMapLink(full) }
             return
         }
@@ -272,7 +300,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             return
         }
         if (state.phase != NavPhase.IDLE) {
-            state.say(R.string.map_link_busy)
+            pendingMapLink = link
+            state.say(R.string.map_link_after_trip)
             return
         }
         closeSearch()
@@ -301,6 +330,15 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 }
             }
         }
+    }
+
+    /** A link that arrived while navigating, opened when the trip is over. */
+    private var pendingMapLink: String? = null
+
+    private fun openPendingLink() {
+        val link = pendingMapLink ?: return
+        pendingMapLink = null
+        showMapLink(link)
     }
 
     /** Follows a maps.app.goo.gl short link's redirects (without opening anything) to the full map link. */
@@ -335,7 +373,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val lng = intent.getDoubleExtra(EXTRA_LNG, Double.NaN)
         intent.action = null // Don't start it again after a rotation or a return to the app.
         if (lat.isNaN() || lng.isNaN()) return
-        if (state.phase != NavPhase.IDLE) guide.stop()
+        if (state.phase == NavPhase.ROUTING) cancelRoute() else if (state.phase != NavPhase.IDLE) guide.stop()
         closeSearch()
         chooseTravelMode(TravelMode.of(intent.getStringExtra(EXTRA_MODE)))
         val position = LatLng(lat, lng)
@@ -362,17 +400,19 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         // A saved place's own name ("Gym") means nothing to a driver; the place's name does.
         val name = (saved?.place?.name?.takeIf { it.isNotBlank() } ?: state.pinName)?.takeIf { it.isNotBlank() }
         state.driverBig = false
-        state.driver = DriverUi(dest = dest, destName = name)
+        // Your own landmark shows at once, while the nearby ones are still being found.
+        state.driver = DriverUi(dest = dest, destName = name, own = landmarks.own(dest))
         driverJob?.cancel()
         driverJob = lifecycleScope.launch {
             val answer = landmarks.find(dest, name, myPoint())
             val current = state.driver ?: return@launch
             if (current.dest != dest) return@launch
+            val own = landmarks.own(dest) // It may have been typed or removed during the search.
             state.driver = current.copy(
                 busy = false,
                 options = answer.options,
-                own = answer.own,
-                chosen = if (answer.own != null || answer.options.isEmpty()) -1 else 0,
+                own = own,
+                chosen = if (own != null || answer.options.isEmpty()) -1 else 0,
                 gaps = answer.gaps,
             )
         }
@@ -450,8 +490,13 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun removeOwnLandmark() {
         val driver = state.driver ?: return
+        val old = driver.own ?: return
         landmarks.removeOwn(driver.dest)
         state.driver = driver.copy(own = null, chosen = if (driver.options.isEmpty()) -1 else 0)
+        state.say(R.string.landmark_removed, undo = {
+            landmarks.saveOwn(driver.dest, old.text)
+            state.driver?.takeIf { it.dest == driver.dest }?.let { state.driver = it.copy(own = old, chosen = -1) }
+        })
     }
 
     override fun markLandmarkOnMap() {
@@ -499,6 +544,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             else -> driver.chosen
         }
         state.driver = driver.copy(options = options, chosen = chosen)
+        state.say(R.string.landmark_removed, undo = {
+            landmarks.addMarked(option.landmark.name, option.landmark.point)
+            if (state.driver?.dest == driver.dest) openDriver()
+        })
     }
 
     /** The landmark the user shows or says to a driver ranks first near here next time. */
@@ -585,6 +634,29 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
     }
 
+    /** While guiding, the SDK's header and footer sit inside the system bars. */
+    private fun padMap() {
+        if (state.phase == NavPhase.GUIDING && !state.inPip) {
+            mapHolder.setPadding(barInsets.left, barInsets.top, barInsets.right, barInsets.bottom)
+        } else {
+            mapHolder.setPadding(0, 0, 0, 0)
+        }
+    }
+
+    /** The map and the SDK's header follow the phone's light or dark setting, in Pinpoint's orange. */
+    private fun applyNightMode(config: Configuration) {
+        val dark = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        navigationView.setForceNightMode(if (dark) ForceNightMode.FORCE_NIGHT else ForceNightMode.FORCE_DAY)
+        navigationView.setStylingOptions(
+            StylingOptions()
+                .primaryDayModeThemeColor(Brand.ACCENT_LIGHT)
+                .secondaryDayModeThemeColor(Brand.HEADER_SECONDARY_LIGHT)
+                .primaryNightModeThemeColor(Brand.HEADER_DARK)
+                .secondaryNightModeThemeColor(Brand.HEADER_SECONDARY_DARK),
+        )
+        map.setDark(dark)
+    }
+
     override fun overlayInsets(top: Int, bottom: Int) {
         if (state.phase == NavPhase.GUIDING) map.setPadding(0, 0, 0, 0) else map.setPadding(0, top, 0, bottom)
     }
@@ -593,6 +665,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     private fun dropPin(position: LatLng, name: String?, address: String? = null, placeId: String? = null) {
         if (state.phase != NavPhase.IDLE) return
+        state.arrived = false
+        spotFromMeetup = null
+        if (state.showHint) {
+            state.showHint = false
+            prefs.edit().putBoolean(KEY_SHOW_HINT, false).apply()
+        }
         // A new pin somewhere else isn't the meetup spot any more.
         if (state.meetupRouteSpot?.toLatLng() != position) clearMeetupRoutes()
         state.pin = position
@@ -665,6 +743,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun clearPin() {
         if (state.phase == NavPhase.ROUTING) return
+        // Backing out of a meetup spot goes back to the planner.
+        if (spotFromMeetup != null && spotFromMeetup == state.pin && state.phase == NavPhase.IDLE) openMeetup()
+        spotFromMeetup = null
+        state.arrived = false
         clearMeetupRoutes()
         state.pin = null
         state.pinName = null
@@ -740,7 +822,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 return@resolve
             }
             state.choosingFor?.let { kind ->
-                state.savedPlaces = saved.store(Saved.save(state.savedPlaces, kind, found.name, found))
+                val before = Saved.at(state.savedPlaces, point)
+                val others = if (before != null && before.kind != kind) Saved.remove(state.savedPlaces, before.id) else state.savedPlaces
+                state.savedPlaces = saved.store(Saved.save(others, kind, found.name, found))
                 state.say(if (kind == SavedKind.HOME) R.string.saved_home_done else R.string.saved_work_done)
             }
             closeSearch()
@@ -769,8 +853,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     override fun removeSaved(saved: SavedPlace) {
+        val before = state.savedPlaces
         state.savedPlaces = this.saved.store(Saved.remove(state.savedPlaces, saved.id))
-        state.say(R.string.saved_removed)
+        state.say(R.string.saved_removed, undo = { state.savedPlaces = this.saved.store(before) })
     }
 
     override fun renameSaved(saved: SavedPlace, label: String) {
@@ -826,8 +911,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private val loadRoutesLater = Runnable { loadMeetupRoutes() }
 
     override fun clearRecentPlaces() {
+        val before = state.recentPlaces
         recent.clear()
         state.recentPlaces = emptyList()
+        state.say(R.string.recent_cleared, undo = { state.recentPlaces = recent.restore(before) })
     }
 
     /** Checks what navigation needs. Says what's missing and returns false if anything is. */
@@ -847,6 +934,23 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
         askForNotificationsOnce()
         return true
+    }
+
+    private fun refreshNotifications() {
+        state.notificationsOff = !NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+
+    override fun allowNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS) &&
+            (!prefs.getBoolean(KEY_ASKED_NOTIFICATIONS, false) || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+        ) {
+            prefs.edit().putBoolean(KEY_ASKED_NOTIFICATIONS, true).apply()
+            notificationRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
     }
 
     private fun askForNotificationsOnce() {
@@ -869,29 +973,58 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             state.recentPlaces = recent.add(Place(name, state.pinAddress, Point(pin.latitude, pin.longitude), state.pinPlaceId))
         }
         heading = name to Point(pin.latitude, pin.longitude)
+        spotFromMeetup = null
+        state.arrived = false
         state.phase = NavPhase.ROUTING
         guide.navigateTo(pin, name)
     }
 
+    /** The navigation notification's buttons. */
+    private val navAction: (String) -> Unit = { action ->
+        when (action) {
+            NavActionReceiver.END -> endNavigation()
+            NavActionReceiver.KEEP_GOING -> keepNavigating()
+            NavActionReceiver.MUTE -> toggleNavMute()
+        }
+    }
+
     /** End waits a few seconds with Undo, so one stray tap doesn't lose the trip. */
     override fun endNavigation() {
+        if (state.phase == NavPhase.ROUTING) {
+            cancelRoute()
+            return
+        }
         if (state.phase != NavPhase.GUIDING) {
             guide.stop()
             return
         }
         if (state.endingNav) return
         state.endingNav = true
+        guide.showEnding(true)
         handler.postDelayed(finishEnd, END_UNDO_MS)
     }
 
     override fun keepNavigating() {
         handler.removeCallbacks(finishEnd)
         state.endingNav = false
+        guide.showEnding(false)
     }
 
     private val finishEnd = Runnable {
         state.endingNav = false
         guide.stop()
+    }
+
+    override fun cancelRoute() {
+        if (state.phase != NavPhase.ROUTING) return
+        guide.cancelRoute()
+        state.phase = NavPhase.IDLE
+        state.liveGoal = null
+        following = null
+        heading = null
+        throttle.reset()
+        state.say(R.string.route_cancelled)
+        openPendingLink()
     }
 
     /** Back while navigating: shrink to the mini window, or just leave. Guidance goes on either way. */
@@ -913,6 +1046,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val muted = !state.navMuted
         state.navMuted = muted
         guide.muted = muted
+        navigationView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         prefs.edit().putBoolean(KEY_NAV_MUTED, muted).apply()
         state.say(if (muted) R.string.nav_voice_off else R.string.nav_voice_on)
     }
@@ -964,6 +1098,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         state.inPip = isInPictureInPictureMode
+        padMap()
     }
 
     override fun onRouteFound() = Unit
@@ -972,8 +1107,13 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onGuidanceStarted() {
         state.phase = NavPhase.GUIDING
+        state.arrived = false
+        spotFromMeetup = null
+        padMap()
         clearMeetupRoutes()
         publishPlan(force = true)
+        // Remembered, so a rebuilt screen goes on following the same person.
+        prefs.edit().putString(KEY_LIVE_GOAL, state.liveGoal?.name).putString(KEY_FOLLOWING, following).apply()
         map.setPin(null) // The Navigation SDK draws its own destination marker.
         map.setMeetPoint(null)
         map.setPadding(0, 0, 0, 0)
@@ -987,17 +1127,23 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     override fun onGuidanceResumed(destination: LatLng?, title: String?) {
-        heading = destination?.let { (title ?: getString(R.string.dropped_pin)) to Point(it.latitude, it.longitude) }
+        val goal = prefs.getString(KEY_LIVE_GOAL, null)?.let { name -> LiveGoal.values().firstOrNull { it.name == name } }
+        state.liveGoal = goal
+        following = if (goal == null) null else prefs.getString(KEY_FOLLOWING, null)
+        heading = destination?.takeIf { goal == null }?.let { (title ?: getString(R.string.dropped_pin)) to Point(it.latitude, it.longitude) }
         onGuidanceStarted()
     }
 
     override fun onGuidanceEnded(arrived: Boolean) {
         val wasLive = state.liveGoal != null
+        val destination = heading
+        prefs.edit().remove(KEY_LIVE_GOAL).remove(KEY_FOLLOWING).apply()
         state.liveGoal = null
         following = null
         heading = null
         throttle.reset()
         state.phase = NavPhase.IDLE
+        padMap()
         publishPlan(force = true)
         clearPin()
         keepNavigating()
@@ -1008,14 +1154,26 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.navArrived = arrived
         state.navTurn = null
         updatePip()
-        state.say(
-            when {
-                wasLive && arrived -> R.string.live_met
-                arrived -> R.string.arrived
-                else -> R.string.navigation_ended
-            },
-        )
+        if (arrived) {
+            navigationView.performHapticFeedback(
+                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS,
+            )
+        }
+        if (arrived && !wasLive && destination != null) {
+            // The arrival card: the place stays pinned, with Tell the driver at hand.
+            dropPin(destination.second.toLatLng(), destination.first)
+            state.arrived = true
+        } else {
+            state.say(
+                when {
+                    wasLive && arrived -> R.string.live_met
+                    arrived -> R.string.arrived
+                    else -> R.string.navigation_ended
+                },
+            )
+        }
         updateLiveTarget()
+        openPendingLink()
     }
 
     override fun onArrived() {
@@ -1044,6 +1202,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             throttle.reset()
         }
         state.say(message)
+        openPendingLink()
     }
 
     // --- Live locations: sharing with a group ------------------------------------------------
@@ -1093,8 +1252,44 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.liveDialog = dialog
     }
 
+    /** Which start or join is being waited for; an older answer is ignored. */
+    private var liveAttempt = 0
+    private val liveTimeout = Runnable {
+        if (!state.liveBusy) return@Runnable
+        liveAttempt++
+        state.liveBusy = false
+        state.liveProblem = R.string.no_connection
+    }
+
+    private fun online(): Boolean {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val network = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Null when there's no internet; otherwise the number of this try, with a time limit on it. */
+    private fun beginAttempt(): Int? {
+        if (!online()) {
+            state.liveProblem = R.string.no_connection
+            return null
+        }
+        state.liveBusy = true
+        state.liveProblem = null
+        handler.removeCallbacks(liveTimeout)
+        handler.postDelayed(liveTimeout, LIVE_TIMEOUT_MS)
+        return ++liveAttempt
+    }
+
+    private fun endAttempt() {
+        handler.removeCallbacks(liveTimeout)
+        state.liveBusy = false
+    }
+
     override fun closeLiveDialog() {
-        if (state.liveBusy) return
+        if (state.liveBusy) {
+            liveAttempt++
+            endAttempt()
+        }
         state.liveDialog = null
         state.liveProblem = null
     }
@@ -1121,13 +1316,13 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun startSharing(minutes: Int, name: String, showQr: Boolean) {
         if (!readyToShare()) return
         rememberName(name)
-        state.liveBusy = true
-        state.liveProblem = null
+        val attempt = beginAttempt() ?: return
         val code = ShareCode.generate()
         val expiresAt = System.currentTimeMillis() + minutes * 60_000L
         LiveCloud.create(code, LiveMode.FOLLOW, expiresAt) { uid, problem ->
             if (uid == null) {
-                state.liveBusy = false
+                if (attempt != liveAttempt) return@create
+                endAttempt()
                 state.liveProblem = when (problem) {
                     LiveCloud.CreateProblem.SIGN_IN -> R.string.live_error_sign_in
                     LiveCloud.CreateProblem.DENIED -> R.string.live_error_denied
@@ -1135,20 +1330,33 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 }
                 return@create
             }
+            // Cancelled while it was being made: take it down again.
+            if (attempt != liveAttempt) {
+                LiveCloud.leave(code, uid, isOwner = true)
+                return@create
+            }
             // Checks the database has this version's rules, which let your friend share back.
             LiveCloud.checkRules(code, uid) { ok ->
-                state.liveBusy = false
-                if (!ok) {
+                if (attempt != liveAttempt || !ok) {
                     LiveCloud.leave(code, uid, isOwner = true)
-                    state.liveProblem = R.string.live_error_rules
+                    if (attempt == liveAttempt) {
+                        endAttempt()
+                        state.liveProblem = R.string.live_error_rules
+                    }
                     return@checkRules
                 }
+                endAttempt()
                 state.liveDialog = null
                 val live = ActiveLive(code, LiveMode.FOLLOW, expiresAt, isOwner = true, sharing = true, name = name)
                 LiveStore.save(this, live)
                 LiveShareService.start(this)
                 beginLive(live)
-                if (showQr) showQr() else shareCode()
+                if (showQr) {
+                    showQr()
+                } else {
+                    state.groupOpen = state.phase == NavPhase.IDLE
+                    shareCode()
+                }
             }
         }
     }
@@ -1161,35 +1369,37 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         }
         if (!readyToShare()) return
         rememberName(name)
-        state.liveBusy = true
-        state.liveProblem = null
+        val attempt = beginAttempt() ?: return
         LiveCloud.fetch(clean) { session ->
+            if (attempt != liveAttempt) return@fetch
             val uid = LiveCloud.currentUid()
-            when {
-                session == null || session.expiresAt <= System.currentTimeMillis() -> {
-                    state.liveBusy = false
-                    state.liveProblem = R.string.live_not_found
+            val problem = when {
+                session == null || session.expiresAt <= System.currentTimeMillis() -> R.string.live_not_found
+                uid == null || session.owner == uid -> R.string.live_own_code
+                session.members.size >= LiveCloud.MAX_MEMBERS && session.members.none { it.uid == uid } -> R.string.live_full
+                else -> null
+            }
+            if (problem != null || session == null || uid == null) {
+                endAttempt()
+                state.liveProblem = problem
+                return@fetch
+            }
+            LiveCloud.checkRules(clean, uid) { ok ->
+                if (attempt != liveAttempt) {
+                    if (ok && state.live?.code != clean) LiveCloud.leave(clean, uid, isOwner = false)
+                    return@checkRules
                 }
-                uid == null || session.owner == uid -> {
-                    state.liveBusy = false
-                    state.liveProblem = R.string.live_own_code
+                endAttempt()
+                if (!ok) {
+                    state.liveProblem = R.string.live_error_rules
+                    return@checkRules
                 }
-                session.members.size >= LiveCloud.MAX_MEMBERS && session.members.none { it.uid == uid } -> {
-                    state.liveBusy = false
-                    state.liveProblem = R.string.live_full
-                }
-                else -> LiveCloud.checkRules(clean, uid) { ok ->
-                    state.liveBusy = false
-                    if (!ok) {
-                        state.liveProblem = R.string.live_error_rules
-                        return@checkRules
-                    }
-                    state.liveDialog = null
-                    val live = ActiveLive(clean, session.mode, session.expiresAt, isOwner = false, sharing = true, name = name)
-                    LiveStore.save(this, live)
-                    LiveShareService.start(this)
-                    beginLive(live)
-                }
+                state.liveDialog = null
+                val live = ActiveLive(clean, session.mode, session.expiresAt, isOwner = false, sharing = true, name = name)
+                LiveStore.save(this, live)
+                LiveShareService.start(this)
+                beginLive(live)
+                state.groupOpen = state.phase == NavPhase.IDLE
             }
         }
     }
@@ -1359,7 +1569,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 )
             },
         )
-        map.setFriends(
+        friendTimes = others.associate { it.uid to it.updatedAt }
+        mapFriends = (
             friends.map { friend ->
                 MapFriend(
                     uid = friend.uid,
@@ -1370,8 +1581,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                     route = session.plans[friend.uid]?.route?.let { RouteLine.decode(it) }?.map { it.toLatLng() }.orEmpty(),
                     color = friend.color,
                 )
-            },
+            }
         )
+        drawFriends()
         // The person you follow left.
         val followed = following
         if (followed != null && state.liveGoal == LiveGoal.FOLLOW && followed !in friendPoints && guide.isGuiding) {
@@ -1425,6 +1637,29 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private fun liveTitle(): String =
         if (state.liveGoal == LiveGoal.MEET) getString(R.string.meeting_point)
         else state.live?.friends?.firstOrNull { it.uid == following }?.name ?: getString(R.string.your_friend)
+
+    override fun showOnMap(uid: String) {
+        val point = friendPoints[uid] ?: return
+        state.groupOpen = false
+        map.moveTo(point.toLatLng(), MY_LOCATION_ZOOM)
+    }
+
+    override fun showEveryone() {
+        state.groupOpen = false
+        map.showAll((listOfNotNull(myPoint()) + friendPoints.values).map { it.toLatLng() })
+    }
+
+    /** What the map last drew for the group, so markers can fade as locations grow old. */
+    private var mapFriends: List<MapFriend> = emptyList()
+    private var friendTimes: Map<String, Long> = emptyMap()
+    private val fadeFriends = Runnable { drawFriends() }
+
+    private fun drawFriends() {
+        handler.removeCallbacks(fadeFriends)
+        val now = System.currentTimeMillis()
+        map.setFriends(mapFriends.map { it.copy(stale = now - (friendTimes[it.uid] ?: now) > STALE_MS) })
+        if (mapFriends.isNotEmpty()) handler.postDelayed(fadeFriends, FADE_CHECK_MS)
+    }
 
     override fun followFriend(uid: String) {
         if (uid !in friendPoints) {
@@ -1725,6 +1960,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     // --- Meetup planner: friends' places, no live sharing ---------------------------------------
 
     private var nextMeetupId = 1L
+    /** The meetup spot whose card is open, so Back returns to the planner. */
+    private var spotFromMeetup: LatLng? = null
     /** Routes already fetched, by spot, travel mode and everyone's start. */
     private val routeCache = mutableMapOf<String, List<PlanRoute?>>()
 
@@ -1732,6 +1969,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         if (state.phase != NavPhase.IDLE) return
         state.meetupProblem = null
         updateMeetupUsage() // A new day may have started since.
+        showMeetupPeople()
         state.meetupOpen = true
     }
 
@@ -1776,7 +2014,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun addFriendAtSaved(name: String, saved: SavedPlace) {
         state.meetupAdding = false
-        addMeetupPerson(name, saved.label, saved.point)
+        val label = when (saved.kind) {
+            SavedKind.HOME -> getString(R.string.saved_home)
+            SavedKind.WORK -> getString(R.string.saved_work)
+            SavedKind.OTHER -> saved.label
+        }
+        addMeetupPerson(name, label, saved.point)
     }
 
     override fun cancelFriendPick() {
@@ -1791,6 +2034,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.meetupSpots = emptyList()
         state.meetupProblem = null
         showMeetupPeople()
+        saveMeetupPeople()
         state.meetupOpen = true
         if (placeName == null) {
             // A long-press has no name yet: look one up, as for a pin.
@@ -1798,23 +2042,61 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             search.describe(point) { place ->
                 val label = place?.name?.takeIf { it.isNotBlank() } ?: return@describe
                 state.meetupPeople = state.meetupPeople.map { if (it.id == id) it.copy(placeName = label) else it }
+                saveMeetupPeople()
             }
         }
     }
 
     override fun removeMeetupPerson(id: Long) {
+        val person = state.meetupPeople.firstOrNull { it.id == id } ?: return
+        val undo = meetupUndo()
         state.meetupPeople = state.meetupPeople.filter { it.id != id }
         state.meetupSpots = emptyList()
         clearMeetupRoutes()
         showMeetupPeople()
+        saveMeetupPeople()
+        state.say(R.string.meetup_person_removed, arg = person.name, undo = undo)
     }
 
     override fun clearMeetup() {
+        val undo = meetupUndo()
         clearMeetupRoutes()
         state.meetupPeople = emptyList()
         state.meetupSpots = emptyList()
         state.meetupProblem = null
         showMeetupPeople()
+        saveMeetupPeople()
+        state.say(R.string.meetup_cleared, undo = undo)
+    }
+
+    /** Puts the plan back as it is now. */
+    private fun meetupUndo(): () -> Unit {
+        val people = state.meetupPeople
+        val spots = state.meetupSpots
+        return {
+            state.meetupPeople = people
+            state.meetupSpots = spots
+            showMeetupPeople()
+            saveMeetupPeople()
+        }
+    }
+
+    private fun saveMeetupPeople() {
+        val array = JSONArray()
+        state.meetupPeople.forEach {
+            array.put(JSONObject().put("name", it.name).put("place", it.placeName ?: "").put("lat", it.point.lat).put("lng", it.point.lng))
+        }
+        prefs.edit().putString(KEY_MEETUP_PEOPLE, array.toString()).apply()
+    }
+
+    private fun loadMeetupPeople() {
+        val array = runCatching { JSONArray(prefs.getString(KEY_MEETUP_PEOPLE, "[]")) }.getOrNull() ?: return
+        state.meetupPeople = (0 until array.length()).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val point = Point(o.optDouble("lat"), o.optDouble("lng"))
+            MeetupPerson(nextMeetupId++, name, o.optString("place").takeIf { it.isNotBlank() }, point)
+        }
     }
 
     /** Everyone counted in the plan, you first when you're in. */
@@ -1838,7 +2120,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun findMeetupSpots(kind: SpotKind) {
         val starts = meetupStarts()
         if (starts.size < 2) {
-            state.meetupProblem = R.string.meetup_need_people
+            val noLocation = state.meetupIncludeMe && myPoint() == null && starts.size == 1
+            state.meetupProblem = if (noLocation) R.string.meetup_need_one_more else R.string.meetup_need_people
             return
         }
         if (!state.meetupSpotsOn) return
@@ -1901,6 +2184,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.meetupOpen = false
         val position = spot.point.toLatLng()
         dropPin(position, spot.name, spot.address, spot.placeId)
+        spotFromMeetup = position
         if (!withRoutes || !state.meetupRoutesOn) {
             map.moveTo(position, MY_LOCATION_ZOOM)
             return
@@ -2128,12 +2412,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         handler.removeCallbacks(liveExpiry)
         val live = state.live
         if (state.liveGoal != null && guide.isGuiding) guide.stop()
+        if (state.liveGoal != null && state.phase == NavPhase.ROUTING) cancelRoute()
         state.liveGoal = null
         following = null
         throttle.reset()
         friendPoints = emptyMap()
         liveTarget = null
         handler.removeCallbacks(sendPlanAgain)
+        handler.removeCallbacks(fadeFriends)
+        mapFriends = emptyList()
+        friendTimes = emptyMap()
         map.setFriends(emptyList())
         map.setStops(emptyList())
         map.setSos(emptyList())
@@ -2141,7 +2429,6 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         map.setMeetPoint(null)
         state.live = null
         state.groupOpen = false
-        state.liveFolded = false
         if (state.liveDialog == LiveDialog.EndGroup) state.liveDialog = null
         if (live != null && live.sharing && stopService) LiveShareService.stop(live.code, live.isOwner)
         LiveStore.clear(this)
@@ -2161,6 +2448,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         refreshLocation() // They may have changed the permission or location in Settings.
         state.savedPlaces = saved.load() // An agent may have saved a place while Pinpoint was in the background.
         refreshSosChecks()
+        refreshNotifications()
         // Sharing you started is still on, but Android stopped it while Pinpoint was closed.
         val live = state.live
         if (live != null && live.sharing && !LiveShareService.isRunning) LiveShareService.start(this)
@@ -2184,6 +2472,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         navigationView.onConfigurationChanged(newConfig)
+        applyNightMode(newConfig)
     }
 
     override fun onTrimMemory(level: Int) {
@@ -2196,6 +2485,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         unwatch = null
         unwatchSos()
         NavInfoService.stopListening(turnListener)
+        if (NavActionReceiver.onAction === navAction) NavActionReceiver.onAction = null
         handler.removeCallbacksAndMessages(null)
         if (LiveShareService.onStopped == ::onSharingStopped) LiveShareService.onStopped = null
         tts?.shutdown()
@@ -2232,6 +2522,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val MODE_SETTLE_MS = 700L
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val KEY_SOS_ON = "sos_on"
+        private const val KEY_SHOW_HINT = "show_hint"
+        private const val KEY_MEETUP_PEOPLE = "meetup_people"
+        private const val KEY_LIVE_GOAL = "live_goal"
+        private const val KEY_FOLLOWING = "following"
+        private const val LIVE_TIMEOUT_MS = 15_000L
+        private const val FADE_CHECK_MS = 30_000L
         const val KEY_NAV_MUTED = "nav_muted"
         const val KEY_SOS_CONTACTS = "sos_contacts"
 

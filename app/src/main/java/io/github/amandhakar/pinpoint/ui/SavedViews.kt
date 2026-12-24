@@ -1,13 +1,25 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -55,25 +67,39 @@ fun SavedIcon(
 ) {
     val modifier = Modifier.size(size)
     when (kind) {
-        SavedKind.HOME -> Icon(Icons.Filled.Home, contentDescription = null, tint = tint, modifier = modifier)
+        SavedKind.HOME -> Icon(Icons.Rounded.Home, contentDescription = null, tint = tint, modifier = modifier)
         SavedKind.WORK -> Icon(painterResource(R.drawable.ic_work), contentDescription = null, tint = tint, modifier = modifier)
-        SavedKind.OTHER -> Icon(Icons.Filled.Star, contentDescription = null, tint = tint, modifier = modifier)
+        SavedKind.OTHER -> Icon(Icons.Rounded.Star, contentDescription = null, tint = tint, modifier = modifier)
     }
 }
 
 /** Car, two-wheeler or walk, chosen before Start. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TravelModeChips(selected: TravelMode, enabled: Boolean, onSelect: (TravelMode) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+            .padding(3.dp)
+            .selectableGroup(),
+    ) {
         TravelMode.entries.forEach { mode ->
-            FilterChip(
-                selected = mode == selected,
-                enabled = enabled,
-                onClick = { onSelect(mode) },
-                label = { Text(stringResource(mode.label)) },
-                leadingIcon = { Icon(painterResource(mode.icon), contentDescription = null, Modifier.size(18.dp)) },
-            )
+            val on = mode == selected
+            val ink = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 42.dp)
+                    .clip(CircleShape)
+                    .background(if (on) MaterialTheme.colorScheme.surface else Color.Transparent)
+                    .selectable(selected = on, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(mode) }),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(mode.icon), contentDescription = null, Modifier.size(18.dp), tint = ink)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(mode.label), style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1)
+            }
         }
     }
 }
