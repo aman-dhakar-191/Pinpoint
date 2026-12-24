@@ -1,7 +1,18 @@
 package io.github.amandhakar.pinpoint.ui
 
 import androidx.activity.compose.BackHandler
-import io.github.amandhakar.pinpoint.live.LiveGoal
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.painterResource
@@ -76,7 +87,13 @@ interface MapActions : PlaceDetailsActions {
     fun recenter()
     fun startNavigation()
     fun clearPin()
+
+    /** End: stops navigating after a few seconds, unless [keepNavigating] is called first. */
     fun endNavigation()
+    fun keepNavigating()
+
+    /** Back while navigating: the mini window, or leave Pinpoint. Guidance goes on. */
+    fun leaveWhileNavigating()
 
     /** Mutes or unmutes the spoken turns, for this and later trips. */
     fun toggleNavMute()
@@ -157,7 +174,7 @@ fun MapOverlay(
     }
 
     val guiding = state.phase == NavPhase.GUIDING
-    BackHandler(enabled = guiding) { actions.endNavigation() }
+    BackHandler(enabled = guiding) { actions.leaveWhileNavigating() }
     BackHandler(enabled = !guiding && state.pin != null && !state.searching) { actions.clearPin() }
     BackHandler(enabled = state.driverMarking) { actions.cancelMarkLandmark() }
 
@@ -191,29 +208,22 @@ fun MapOverlay(
                     )
                 }
                 if (!state.locationCardHidden) LocationCard(state, actions)
-                state.live?.let { LiveCard(it, state, liveActions) }
+                state.live?.let { live ->
+                    // Over a pin the card folds to one line, so the two never cover each other.
+                    if (state.pin != null) {
+                        GroupBar(live, state, liveActions, onOpen = { state.groupOpen = true })
+                    } else if (state.liveFolded) {
+                        GroupBar(live, state, liveActions, onOpen = { state.liveFolded = false })
+                    } else {
+                        LiveCard(live, state, liveActions, onFold = { state.liveFolded = true })
+                    }
+                }
             }
         }
 
-        if (guiding) {
-            ExtendedFloatingActionButton(
-                onClick = actions::endNavigation,
-                icon = { Icon(Icons.Filled.Close, contentDescription = null) },
-                text = {
-                    Text(stringResource(if (state.liveGoal == LiveGoal.FOLLOW) R.string.live_stop_following else R.string.end_navigation))
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = 112.dp),
-            )
-            NavMuteButton(
-                muted = state.navMuted,
-                onClick = actions::toggleNavMute,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 112.dp),
-            )
-        } else {
+        // While navigating, End, mute and the group bar sit in the Navigation SDK's own control
+        // slot (see NavControls), so they never cover Google's buttons.
+        if (!guiding) {
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -241,10 +251,11 @@ fun MapOverlay(
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+                // With a pin up, its card gets the room: Meetup and Friends come back when it closes.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         // Planning a meetup needs no live sharing, just everyone's starting point.
-                        if (hasMapsKey && state.live == null) {
+                        if (hasMapsKey && state.live == null && pin == null) {
                             ExtendedFloatingActionButton(
                                 onClick = meetupActions::openMeetup,
                                 icon = { Icon(Icons.Filled.Place, contentDescription = null) },
@@ -253,7 +264,7 @@ fun MapOverlay(
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        if (state.liveAvailable && state.live == null) {
+                        if (state.liveAvailable && state.live == null && pin == null) {
                             ExtendedFloatingActionButton(
                                 onClick = liveActions::openLive,
                                 icon = { Icon(painterResource(R.drawable.ic_group), contentDescription = null) },
@@ -285,7 +296,7 @@ fun MapOverlay(
             snackbar,
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (guiding) 112.dp else 0.dp),
+                .padding(bottom = if (!guiding) 0.dp else if (state.live == null) 176.dp else 240.dp),
         )
     }
 
@@ -296,6 +307,7 @@ fun MapOverlay(
 
     state.driver?.takeIf { !state.driverMarking }?.let { DriverSheet(it, state, actions) }
     state.landmarkDraft?.let { NameLandmarkDialog(it, actions) }
+    if (state.groupOpen) state.live?.let { GroupSheet(it, state, liveActions) }
     LiveDialogs(state, liveActions)
     if (state.meetupOpen) MeetupSheet(state, meetupActions)
     if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
@@ -405,9 +417,35 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
         )
     }
     val title = savedHere?.let { savedTitle(it) } ?: state.pinName ?: stringResource(R.string.dropped_pin)
+    // A sheet that opens short: the place and its buttons. Drag it up, or tap the handle, for
+    // photos and details, which scroll above the buttons so Start never leaves the screen.
+    var open by rememberSaveable(lat, lng) { mutableStateOf(false) }
+    var dragged by remember { mutableFloatStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 32.dp.toPx() }
+    val drag = Modifier.draggable(
+        rememberDraggableState { dragged += it },
+        Orientation.Vertical,
+        onDragStarted = { dragged = 0f },
+        onDragStopped = {
+            if (dragged < -threshold) open = true else if (dragged > threshold) open = false
+        },
+    )
+    val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) 0.36f else 0.16f).dp
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 16.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, bottom = 12.dp)) {
+            val toggleLabel = stringResource(if (open) R.string.pin_collapse else R.string.pin_expand)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(drag)
+                    .clickable(onClickLabel = toggleLabel) { open = !open }
+                    .semantics { contentDescription = toggleLabel }
+                    .height(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+            }
+            Row(drag, verticalAlignment = Alignment.Top) {
                 Box(Modifier.padding(top = 12.dp)) {
                     if (savedHere != null) {
                         SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary)
@@ -439,15 +477,20 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                         )
                     }
                     state.pinDetails?.let { PlaceSummaryLine(it) }
-                    MeetupRouteList(state)
                 }
                 IconButton(onClick = actions::clearPin, enabled = !routing) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_pin))
                 }
             }
+            // Routes to a meetup spot show straight away; photos and details once the sheet is up.
+            if (open || state.meetupRouteSpot != null) {
+                Column(Modifier.padding(end = 12.dp).heightIn(max = middleMax).verticalScroll(rememberScrollState())) {
+                    MeetupRouteList(state)
+                    if (open) PlaceDetailsSection(state, actions)
+                }
+            }
             Column(Modifier.padding(end = 12.dp)) {
-                PlaceDetailsSection(state, actions)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -476,10 +519,19 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                         }
                     }
                 }
-                TextButton(onClick = actions::openDriver, enabled = !routing, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Filled.Person, contentDescription = null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.driver_open))
+                Row {
+                    TextButton(onClick = actions::openDriver, enabled = !routing, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Filled.Person, contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.driver_open))
+                    }
+                    if (!open && state.pinPlaceId != null) {
+                        TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(Icons.Filled.Info, contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.pin_details_button))
+                        }
+                    }
                 }
             }
         }

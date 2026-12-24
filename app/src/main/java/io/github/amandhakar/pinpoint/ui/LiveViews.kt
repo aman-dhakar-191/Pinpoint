@@ -1,6 +1,9 @@
 package io.github.amandhakar.pinpoint.ui
 
+import android.icu.text.ListFormatter
 import android.text.format.DateFormat
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -174,7 +177,9 @@ private fun clockTime(ms: Long): String {
 /** The card at the top while you're sharing with a group. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
+fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions, onFold: (() -> Unit)? = null) {
+    // While navigating, Follow and the like would do nothing, so they're off until End.
+    val canGo = state.phase == NavPhase.IDLE
     val until = clockTime(live.expiresAt)
     val friends = live.friends
     Card(Modifier.fillMaxWidth()) {
@@ -202,6 +207,18 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (onFold != null) {
+                    IconButton(onClick = onFold) {
+                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.live_fold))
+                    }
+                }
+            }
+            if (!canGo && friends.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.live_end_first),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (live.mySos) {
                 val reach = live.mySosReach
@@ -222,7 +239,7 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
             }
             friends.filter { it.sosAt != null }.forEach { friend ->
                 Banner(stringResource(R.string.sos_from, friend.name, clockTime(friend.sosAt!!)), danger = true) {
-                    TextButton(onClick = { actions.followFriend(friend.uid) }, enabled = live.following == null) {
+                    TextButton(onClick = { actions.followFriend(friend.uid) }, enabled = live.following == null && canGo) {
                         Text(stringResource(R.string.live_follow))
                     }
                 }
@@ -235,7 +252,7 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
-            live.stops.forEach { StopRow(it, live, actions) }
+            live.stops.forEach { StopRow(it, live, actions, canGo) }
             if (friends.isEmpty()) {
                 Text(
                     stringResource(R.string.live_waiting_body, ShareCode.pretty(live.code)),
@@ -252,14 +269,14 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
                 ) {
                     friends.forEachIndexed { index, friend ->
                         if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        FriendRow(friend, live, actions)
+                        FriendRow(friend, live, actions, canGo)
                     }
                 }
                 val regroup = live.regroup
                 if (regroup == null) {
                     OutlinedButton(
                         onClick = actions::meetHalfway,
-                        enabled = live.following == null,
+                        enabled = live.following == null && canGo,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     ) {
                         Text(stringResource(if (friends.size == 1) R.string.live_meet_halfway else R.string.live_meet_middle))
@@ -268,7 +285,7 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
                     val leader = live.leaderName ?: stringResource(R.string.live_the_leader)
                     OutlinedButton(
                         onClick = actions::regroup,
-                        enabled = regroup != Regroup.TO_STOP || live.following == null,
+                        enabled = regroup != Regroup.TO_STOP || (live.following == null && canGo),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     ) {
                         Text(
@@ -300,7 +317,16 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
                         Text(stringResource(R.string.live_gap_button, live.maxGapM?.let { gapText(it) } ?: stringResource(R.string.gap_off)))
                     }
                 }
-                TextButton(onClick = actions::stopLive) {
+                // Ending the group for everyone asks first, and stands out in red.
+                val endsAll = live.isOwner && (friends.isNotEmpty() || !live.loaded)
+                TextButton(
+                    onClick = { if (endsAll) actions.chooseLive(LiveDialog.EndGroup) else actions.stopLive() },
+                    colors = if (live.isOwner && friends.isNotEmpty()) {
+                        ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.textButtonColors()
+                    },
+                ) {
                     Text(
                         stringResource(
                             when {
@@ -336,7 +362,7 @@ fun LiveCard(live: LiveUi, state: PinpointState, actions: LiveActions) {
 
 /** One person: what they're doing, how far away they are, when they'll arrive, and what you can do. */
 @Composable
-private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
+private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions, canGo: Boolean) {
     val now = System.currentTimeMillis()
     val doing = when (friend.goal) {
         LiveGoal.FOLLOW -> when {
@@ -426,7 +452,9 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
             }
         }
         if (friend.place != null && live.following != friend.uid) {
-            TextButton(onClick = { actions.goToFriendPlace(friend.uid) }) { Text(stringResource(R.string.live_go_there)) }
+            TextButton(onClick = { actions.goToFriendPlace(friend.uid) }, enabled = canGo) {
+                Text(stringResource(R.string.live_go_there))
+            }
         }
         if (live.following == friend.uid) {
             Text(
@@ -440,7 +468,7 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
             val label = stringResource(R.string.live_follow_name, friend.name)
             Button(
                 onClick = { actions.followFriend(friend.uid) },
-                enabled = live.following == null,
+                enabled = live.following == null && canGo,
                 modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label },
             ) {
                 Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
@@ -453,7 +481,7 @@ private fun FriendRow(friend: Friend, live: LiveUi, actions: LiveActions) {
 
 /** A stop: whose it is, why, and for the leader's, who has reached it and who is still coming. */
 @Composable
-private fun StopRow(stop: StopUi, live: LiveUi, actions: LiveActions) {
+private fun StopRow(stop: StopUi, live: LiveUi, actions: LiveActions, canGo: Boolean) {
     val place = stop.placeName
     val title = when {
         stop.byLeader && stop.mine -> if (place != null) stringResource(R.string.stop_card_you_wait_at, place) else stringResource(R.string.stop_card_you_wait)
@@ -492,7 +520,7 @@ private fun StopRow(stop: StopUi, live: LiveUi, actions: LiveActions) {
                 }
             }
             if (!stop.mine) {
-                TextButton(onClick = { actions.goToStop(stop.uid) }, enabled = live.following == null) {
+                TextButton(onClick = { actions.goToStop(stop.uid) }, enabled = live.following == null && canGo) {
                     Text(stringResource(R.string.stop_show))
                 }
             }
@@ -525,7 +553,43 @@ fun LiveDialogs(state: PinpointState, actions: LiveActions) {
         LiveDialog.Gap -> state.live?.let { GapDialog(it.maxGapM, actions) }
         LiveDialog.Status -> state.live?.let { StatusDialog(it.myStatus, actions) }
         LiveDialog.Sos -> SosDialog(state, actions)
+        LiveDialog.EndGroup -> state.live?.let { EndGroupDialog(it, actions) }
     }
+}
+
+/** The leader confirms ending the group, with the names of who loses it. */
+@Composable
+private fun EndGroupDialog(live: LiveUi, actions: LiveActions) {
+    val names = live.friends.map { it.name }
+    val alone = live.loaded && names.isEmpty()
+    AlertDialog(
+        onDismissRequest = actions::closeLiveDialog,
+        title = { Text(stringResource(if (alone) R.string.live_stop_confirm_title else R.string.live_end_confirm_title)) },
+        text = {
+            Text(
+                when {
+                    alone -> stringResource(R.string.live_stop_confirm_body)
+                    names.isEmpty() -> stringResource(R.string.live_end_confirm_all)
+                    else -> stringResource(R.string.live_end_confirm_names, ListFormatter.getInstance().format(names))
+                },
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    actions.closeLiveDialog()
+                    actions.stopLive()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) { Text(stringResource(if (alone) R.string.live_stop else R.string.live_end_for_all)) }
+        },
+        dismissButton = {
+            TextButton(onClick = actions::closeLiveDialog) { Text(stringResource(R.string.live_keep_sharing)) }
+        },
+    )
 }
 
 /**
@@ -727,7 +791,7 @@ private fun Banner(text: String, danger: Boolean, action: @Composable () -> Unit
  * reader, its long-press action sends it.
  */
 @Composable
-private fun SosButton(actions: LiveActions) {
+internal fun SosButton(actions: LiveActions) {
     val scope = rememberCoroutineScope()
     var progress by remember { mutableFloatStateOf(0f) }
     val send by rememberUpdatedState(actions::sendSos)
