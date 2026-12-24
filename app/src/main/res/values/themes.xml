@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The Navigation SDK's views are Material Components views, so the theme must be one. -->
-    <style name="Theme.Pinpoint" parent="Theme.Material3.DayNight.NoActionBar" />
+    <style name="Theme.Pinpoint" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
 </resources>

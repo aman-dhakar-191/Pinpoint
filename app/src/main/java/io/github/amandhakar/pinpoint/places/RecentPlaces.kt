@@ -14,6 +14,12 @@ class RecentPlaces(context: Context) {
         return updated
     }
 
+    /** Puts back a list that was just cleared. */
+    fun restore(places: List<Place>): List<Place> {
+        prefs.edit().putString(KEY, PlacesJson.toJson(places)).apply()
+        return places
+    }
+
     fun clear() {
         prefs.edit().remove(KEY).apply()
     }

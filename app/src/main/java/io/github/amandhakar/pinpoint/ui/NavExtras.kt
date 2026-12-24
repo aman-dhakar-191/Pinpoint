@@ -1,5 +1,7 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -37,6 +39,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun NavMuteButton(muted: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val unmute = stringResource(R.string.nav_unmute)
     if (muted) {
         ExtendedFloatingActionButton(
             onClick = onClick,
@@ -44,7 +47,8 @@ fun NavMuteButton(muted: Boolean, onClick: () -> Unit, modifier: Modifier = Modi
             text = { Text(stringResource(R.string.nav_muted)) },
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            modifier = modifier,
+            // Read as what a tap does, not just "Muted".
+            modifier = modifier.semantics { contentDescription = unmute },
         )
     } else {
         FloatingActionButton(
@@ -78,7 +82,7 @@ fun PipTurnView(state: PinpointState) {
         ) {
             when {
                 state.phase != NavPhase.GUIDING -> {
-                    Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(40.dp))
+                    Icon(Icons.Rounded.Place, contentDescription = null, modifier = Modifier.size(40.dp))
                     Text(
                         stringResource(if (state.navArrived) R.string.arrived else R.string.navigation_ended),
                         style = MaterialTheme.typography.titleMedium,
@@ -147,7 +151,7 @@ fun TurnArrow(kind: TurnKind, modifier: Modifier = Modifier) {
         TurnKind.U_TURN -> Triple(R.drawable.ic_u_turn, 0f, true)
         TurnKind.ROUNDABOUT, TurnKind.OTHER -> Triple(R.drawable.ic_directions, 0f, false)
         TurnKind.DESTINATION, TurnKind.DESTINATION_LEFT, TurnKind.DESTINATION_RIGHT -> {
-            Icon(Icons.Filled.Place, contentDescription = null, modifier = modifier)
+            Icon(Icons.Rounded.Place, contentDescription = null, modifier = modifier)
             return
         }
         TurnKind.STRAIGHT, TurnKind.DEPART -> Triple(R.drawable.ic_straight, 0f, false)

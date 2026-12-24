@@ -228,6 +228,12 @@ class PinpointState {
     /** Why there are no details to show (today's limit, or no answer), or null. */
     var pinDetailsProblem by mutableStateOf<Int?>(null)
     var droppedAPin by mutableStateOf(false)
+    /** "Long-press the map" shows until you've dropped your first pin ever. */
+    var showHint by mutableStateOf(false)
+    /** Navigation just got you to the pin: its card says so. */
+    var arrived by mutableStateOf(false)
+    /** Android is holding back Pinpoint's notifications, so a friend's SOS can't reach you. */
+    var notificationsOff by mutableStateOf(false)
     var phase by mutableStateOf(NavPhase.IDLE)
     /** No spoken turns while navigating (the mute button). Kept between trips. */
     var navMuted by mutableStateOf(false)
@@ -235,8 +241,6 @@ class PinpointState {
     var endingNav by mutableStateOf(false)
     /** The full group card is open over the map, from its one-line bar. */
     var groupOpen by mutableStateOf(false)
-    /** The group card was folded to its one-line bar. */
-    var liveFolded by mutableStateOf(false)
     /** Shrunk to the picture-in-picture window while navigating. */
     var inPip by mutableStateOf(false)
     /** The next turn while navigating, for the picture-in-picture window. */
@@ -325,9 +329,14 @@ class PinpointState {
         private set
     private var messageCount = 0
 
-    fun say(@StringRes text: Int) {
+    fun say(@StringRes text: Int, arg: String? = null, undo: (() -> Unit)? = null) {
         messageCount += 1
-        message = Message(text, messageCount)
+        message = Message(text, messageCount, arg, undo)
+    }
+
+    /** The message [id] was shown, so it doesn't show again when the screen is rebuilt. */
+    fun shown(id: Int) {
+        if (message?.id == id) message = null
     }
 }
 
@@ -335,4 +344,4 @@ class PinpointState {
 data class LandmarkDraft(val point: Point, val name: String?)
 
 /** [id] makes each message new, so the same text can show twice in a row. */
-data class Message(@StringRes val text: Int, val id: Int)
+data class Message(@StringRes val text: Int, val id: Int, val arg: String? = null, val undo: (() -> Unit)? = null)

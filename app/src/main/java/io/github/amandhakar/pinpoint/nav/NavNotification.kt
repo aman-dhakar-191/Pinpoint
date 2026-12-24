@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.HandlerThread
@@ -44,6 +46,19 @@ class NavNotification(private val app: Application) :
 
     @Volatile private var info: NavInfo? = null
 
+    @Volatile var muted: Boolean = false
+        set(value) {
+            field = value
+            updateNotification()
+        }
+
+    /** End was pressed and can still be taken back. */
+    @Volatile var ending: Boolean = false
+        set(value) {
+            field = value
+            updateNotification()
+        }
+
     init {
         app.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL, app.getString(R.string.nav_channel), NotificationManager.IMPORTANCE_LOW),
@@ -60,13 +75,15 @@ class NavNotification(private val app: Application) :
         val toStep = navInfo?.distanceToCurrentStepMeters
         val left = timeLeft(navInfo?.timeToFinalDestinationSeconds, navInfo?.distanceToFinalDestinationMeters)
         val (title, text, chip) = when {
+            ending -> Triple(app.getString(R.string.nav_ending), left, null)
             navInfo?.navState == NavState.REROUTING ->
                 Triple(app.getString(R.string.nav_rerouting), left, app.getString(R.string.nav_rerouting_short))
             step != null && toStep != null -> {
+                // Distance and turn in the title, the road in the text.
                 val instruction = step.fullInstructionText?.takeIf { it.isNotBlank() } ?: app.getString(R.string.nav_continue)
                 val distance = shortDistance(toStep)
-                val lowered = instruction.replaceFirstChar { it.lowercase() }
-                Triple(app.getString(R.string.nav_in_distance, distance, lowered), left, distance)
+                val turn = turnWords(TurnKind.ofManeuver(step.maneuver))
+                Triple(if (turn == null) distance else "$distance · $turn", instruction, distance)
             }
             else -> Triple(
                 destination?.let { app.getString(R.string.nav_heading_to, it) } ?: app.getString(R.string.nav_navigating),
@@ -83,7 +100,7 @@ class NavNotification(private val app: Application) :
             .setSmallIcon(R.drawable.ic_navigation)
             .setContentTitle(title)
             .setContentText(text ?: destination?.let { app.getString(R.string.nav_heading_to, it) })
-            .setSubText(if (text != null) destination else null)
+            .setSubText(if (step != null && !ending) left else if (text != null) destination else null)
             .setContentIntent(open)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -92,7 +109,33 @@ class NavNotification(private val app: Application) :
             .setSilent(true)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(chip)
+            .apply {
+                if (ending) {
+                    addAction(0, app.getString(R.string.nav_keep_going), action(NavActionReceiver.KEEP_GOING))
+                } else {
+                    addAction(0, app.getString(R.string.nav_end), action(NavActionReceiver.END))
+                    addAction(0, app.getString(if (muted) R.string.nav_unmute_short else R.string.nav_mute_short), action(NavActionReceiver.MUTE))
+                }
+            }
             .build()
+    }
+
+    private fun action(name: String): PendingIntent = PendingIntent.getBroadcast(
+        app, 0,
+        Intent(app, NavActionReceiver::class.java).setAction(name),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun turnWords(kind: TurnKind): String? {
+        val words = when (kind) {
+            TurnKind.LEFT, TurnKind.SHARP_LEFT -> R.string.voice_then_left
+            TurnKind.RIGHT, TurnKind.SHARP_RIGHT -> R.string.voice_then_right
+            TurnKind.SLIGHT_LEFT -> R.string.voice_then_slight_left
+            TurnKind.SLIGHT_RIGHT -> R.string.voice_then_slight_right
+            TurnKind.U_TURN -> R.string.voice_then_u_turn
+            else -> return null
+        }
+        return app.getString(words).replaceFirstChar { it.uppercase() }
     }
 
     private fun shortDistance(meters: Int): String {
@@ -117,6 +160,22 @@ class NavNotification(private val app: Application) :
     companion object {
         const val NOTIFICATION_ID = 2001
         private const val CHANNEL = "navigation"
+    }
+}
+
+/** The End, Keep going and Mute buttons on the navigation notification. Only Pinpoint can send these. */
+class NavActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        intent.action?.let { onAction?.invoke(it) }
+    }
+
+    companion object {
+        const val END = "io.github.amandhakar.pinpoint.NAV_END"
+        const val KEEP_GOING = "io.github.amandhakar.pinpoint.NAV_KEEP_GOING"
+        const val MUTE = "io.github.amandhakar.pinpoint.NAV_MUTE"
+
+        /** Set by the screen that's guiding. */
+        @Volatile var onAction: ((String) -> Unit)? = null
     }
 }
 

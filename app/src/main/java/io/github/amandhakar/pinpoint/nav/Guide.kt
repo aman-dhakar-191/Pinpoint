@@ -83,6 +83,7 @@ class Guide(
         set(value) {
             field = value
             voice.muted = value
+            notification?.muted = value
             applyAudio()
         }
 
@@ -98,11 +99,17 @@ class Guide(
         )
     }
 
+    /** Counts route requests, so an answer to one that was cancelled is ignored. */
+    private var routeRequest = 0
+
     /** Plans a route from where the phone is to [destination] and starts guidance. */
     fun navigateTo(destination: LatLng, title: String) {
+        val request = ++routeRequest
         withNavigator { navigator ->
+            if (request != routeRequest) return@withNavigator
             val waypoint = waypoint(destination, title) ?: return@withNavigator
             navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
+                if (request != routeRequest) return@setOnResultListener
                 if (status == Navigator.RouteStatus.OK) {
                     listener.onRouteFound()
                     notification?.destination = title
@@ -129,6 +136,7 @@ class Guide(
         if (!isGuiding) return
         val waypoint = waypoint(destination, title) ?: return
         navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
+            if (!isGuiding) return@setOnResultListener
             if (status == Navigator.RouteStatus.OK) {
                 notification?.destination = title
                 if (!navigator.isGuidanceRunning) navigator.startGuidance()
@@ -180,6 +188,8 @@ class Guide(
             Log.w(TAG, "Keeping the Navigation SDK's notification", e)
             null
         }
+        notification?.muted = muted
+        notification?.ending = false
     }
 
     /**
@@ -195,6 +205,18 @@ class Guide(
         if (!ok) Log.w(TAG, "Couldn't follow turns")
         ownVoice = ok
         if (ok) voice.start() else voice.stop()
+    }
+
+    /** Shows on the notification that End can still be taken back. */
+    fun showEnding(ending: Boolean) {
+        notification?.ending = ending
+    }
+
+    /** Drops a route that is still being planned. */
+    fun cancelRoute() {
+        if (isGuiding) return
+        routeRequest++
+        navigator?.clearDestinations()
     }
 
     /** Ends guidance and drops the destination. */
@@ -251,6 +273,7 @@ class Guide(
     }
 
     private fun finishGuidance(arrived: Boolean) {
+        routeRequest++
         navigator?.let {
             it.stopGuidance()
             it.clearDestinations()

@@ -1,6 +1,10 @@
 package io.github.amandhakar.pinpoint.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.model.BitmapDescriptor
@@ -8,6 +12,7 @@ import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.gms.maps.model.Polyline
@@ -39,6 +44,12 @@ class PinpointMap(private val view: NavigationView) {
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
     private var padding = IntArray(4)
+    /** Where the camera was last asked to go, for a map that isn't ready yet. */
+    private var wantedCamera: Pair<LatLng, Float>? = null
+    private var dark = false
+    private var guiding = false
+    /** What each friend's marker was last drawn with: initials, colour and whether it's old. */
+    private val friendIcons = mutableMapOf<String, String>()
 
     /** Set by the screen: someone long-pressed the map here. */
     var onLongPress: (LatLng) -> Unit = {}
@@ -50,11 +61,9 @@ class PinpointMap(private val view: NavigationView) {
         view.setNavigationUiEnabled(false)
         view.getMapAsync { ready ->
             map = ready
-            ready.moveCamera(
-                CameraUpdateFactory.newCameraPosition(
-                    CameraPosition.fromLatLngZoom(StartView.center, StartView.zoom),
-                ),
-            )
+            val (start, zoom) = wantedCamera ?: (StartView.center to StartView.zoom)
+            ready.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.fromLatLngZoom(start, zoom)))
+            applyStyle()
             ready.uiSettings.isMyLocationButtonEnabled = false
             ready.uiSettings.isMapToolbarEnabled = false
             ready.setOnMapLongClickListener { onLongPress(it) }
@@ -173,7 +182,18 @@ class PinpointMap(private val view: NavigationView) {
         applyPadding()
     }
 
+    /** The map under the Compose screen; while guiding the SDK's own night mode applies instead. */
+    fun setDark(on: Boolean) {
+        dark = on
+        applyStyle()
+    }
+
+    private fun applyStyle() {
+        map?.setMapStyle(if (dark && !guiding) MapStyleOptions(DARK_STYLE) else null)
+    }
+
     fun moveTo(position: LatLng, zoom: Float) {
+        wantedCamera = position to zoom
         map?.animateCamera(CameraUpdateFactory.newLatLngZoom(position, zoom))
     }
 
@@ -196,6 +216,8 @@ class PinpointMap(private val view: NavigationView) {
      */
     @SuppressLint("MissingPermission")
     fun enterGuidance() {
+        guiding = true
+        applyStyle()
         view.setNavigationUiEnabled(true)
         try {
             map?.followMyLocation(GoogleMap.CameraPerspective.TILTED)
@@ -205,6 +227,8 @@ class PinpointMap(private val view: NavigationView) {
     }
 
     fun leaveGuidance() {
+        guiding = false
+        applyStyle()
         view.setNavigationUiEnabled(false)
         map?.let { m ->
             val target = m.cameraPosition.target
@@ -231,8 +255,26 @@ class PinpointMap(private val view: NavigationView) {
         val wanted = wantedFriends.associateBy { it.uid }
         // Each person keeps one colour for their marker, route and destination.
         fun icon(uid: String) = BitmapDescriptorFactory.defaultMarker(FriendColors.hue(wanted[uid]?.color ?: 0))
-        sync(friendMarkers, wanted.mapValues { (_, f) -> f.position to f.name }, icon = ::icon) { uid, position, title ->
-            map.addMarker(MarkerOptions().position(position).title(title).icon(icon(uid)))
+        // The person themselves is a dot with their initials, faded once their location is old.
+        (friendMarkers.keys - wanted.keys).forEach {
+            friendMarkers.remove(it)?.remove()
+            friendIcons.remove(it)
+        }
+        wanted.forEach { (uid, friend) ->
+            val look = "${initials(friend.name)}|${friend.color}|${friend.stale}"
+            val marker = friendMarkers[uid]
+                ?: map.addMarker(MarkerOptions().position(friend.position).anchor(0.5f, 0.5f))?.also {
+                    friendMarkers[uid] = it
+                    friendIcons.remove(uid)
+                }
+                ?: return@forEach
+            marker.position = friend.position
+            marker.title = friend.name
+            if (friendIcons[uid] != look) {
+                friendIcons[uid] = look
+                marker.setIcon(BitmapDescriptorFactory.fromBitmap(dot(initials(friend.name), FriendColors.argb(friend.color))))
+                marker.alpha = if (friend.stale) STALE_ALPHA else 1f
+            }
         }
         val places = wanted.mapNotNull { (uid, f) -> f.place?.let { uid to (it to f.placeName.orEmpty()) } }.toMap()
         sync(placeMarkers, places, icon = ::icon) { uid, position, title ->
@@ -253,6 +295,30 @@ class PinpointMap(private val view: NavigationView) {
                 }
             }
         }
+    }
+
+    private fun initials(name: String): String =
+        name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
+            .joinToString("") { String(Character.toChars(it.codePointAt(0))).uppercase() }
+
+    /** A round marker in the person's colour with a white ring, carrying their initials. */
+    private fun dot(text: String, color: Int): Bitmap {
+        val density = view.resources.displayMetrics.density
+        val size = (40 * density).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val middle = size / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawCircle(middle, middle, middle, paint)
+        paint.color = color
+        canvas.drawCircle(middle, middle, middle - 3 * density, paint)
+        paint.color = android.graphics.Color.WHITE
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = 14 * density
+        canvas.drawText(text, middle, middle - (paint.ascent() + paint.descent()) / 2, paint)
+        return bitmap
     }
 
     /** Adds, moves and removes [markers] to match [wanted], updated in place to avoid flicker. */
@@ -335,6 +401,22 @@ class PinpointMap(private val view: NavigationView) {
     private companion object {
         /** Friends' routes are a little see-through, so your own blue route stays on top. */
         const val ROUTE_ALPHA = 0xCC shl 24
+        const val STALE_ALPHA = 0.45f
+
+        /** A plain dark map in the design system's neutrals. */
+        const val DARK_STYLE = """[
+            {"elementType":"geometry","stylers":[{"color":"#1F2330"}]},
+            {"elementType":"labels.text.fill","stylers":[{"color":"#A8ACBD"}]},
+            {"elementType":"labels.text.stroke","stylers":[{"color":"#0F1118"}]},
+            {"featureType":"landscape.man_made","elementType":"geometry","stylers":[{"color":"#1F2330"}]},
+            {"featureType":"poi","elementType":"geometry","stylers":[{"color":"#272B3A"}]},
+            {"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#1C2B25"}]},
+            {"featureType":"road","elementType":"geometry","stylers":[{"color":"#3A3F52"}]},
+            {"featureType":"road","elementType":"geometry.stroke","stylers":[{"color":"#181B24"}]},
+            {"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#5A5468"}]},
+            {"featureType":"transit","elementType":"geometry","stylers":[{"color":"#272B3A"}]},
+            {"featureType":"water","elementType":"geometry","stylers":[{"color":"#0B1A2A"}]}
+        ]"""
     }
 }
 
@@ -348,6 +430,8 @@ data class MapFriend(
     val route: List<LatLng> = emptyList(),
     /** Their colour, an index into [FriendColors]. */
     val color: Int = 0,
+    /** Their location hasn't been updated for a few minutes. */
+    val stale: Boolean = false,
 )
 
 /**

@@ -59,6 +59,24 @@ class LiveShareService : Service() {
     /** Ends the group a little after everyone reached the leader's last stop. */
     private val endAllIn = Runnable { finish(notify = true) }
     private val expire = Runnable { finish(notify = true) }
+    private var lastLocation: Location? = null
+    private val warnEnding = Runnable { tellEnding() }
+    /**
+     * A phone that isn't moving gets no new fixes, so its last one is sent again each minute.
+     * Without this a friend standing still would look like a dead phone.
+     */
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            val manager = getSystemService(LocationManager::class.java)
+            val last = lastLocation
+            if (last != null && manager != null && LocationManagerCompat.isLocationEnabled(manager) &&
+                System.currentTimeMillis() - lastWriteAt >= HEARTBEAT_MS
+            ) {
+                write(last, force = true)
+            }
+            handler.postDelayed(this, HEARTBEAT_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,6 +100,9 @@ class LiveShareService : Service() {
         active = live
         handler.removeCallbacks(expire)
         handler.postDelayed(expire, (live.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
+        handler.removeCallbacks(warnEnding)
+        val warnIn = live.expiresAt - System.currentTimeMillis() - WARN_BEFORE_MS
+        if (warnIn > 0) handler.postDelayed(warnEnding, warnIn)
         LiveCloud.signIn { id ->
             if (active?.code != live.code) return@signIn
             if (id == null) {
@@ -184,6 +205,8 @@ class LiveShareService : Service() {
                 ContextCompat.getMainExecutor(this),
                 newListener,
             )
+            handler.removeCallbacks(heartbeat)
+            handler.postDelayed(heartbeat, HEARTBEAT_MS)
         } catch (e: SecurityException) {
             Log.w(TAG, "Location permission gone", e)
             finish(notify = true)
@@ -196,6 +219,7 @@ class LiveShareService : Service() {
         val now = System.currentTimeMillis()
         if (!force && now - lastWriteAt < MIN_WRITE_GAP_MS) return
         lastWriteAt = now
+        lastLocation = location
         val point = Point(location.latitude, location.longitude)
         lastPoint = point
         val battery = getSystemService(BatteryManager::class.java)
@@ -269,6 +293,32 @@ class LiveShareService : Service() {
             manager.notify(NOTIFICATION_ID, sharingNotification(live, others))
         } catch (e: SecurityException) {
             Log.w(TAG, "Couldn't update the sharing notification", e)
+        }
+    }
+
+    /** Five minutes before sharing runs out. */
+    private fun tellEnding() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(GROUP_CHANNEL, getString(R.string.group_channel), NotificationManager.IMPORTANCE_HIGH),
+        )
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, GROUP_CHANNEL)
+            .setSmallIcon(R.drawable.ic_group)
+            .setContentTitle(getString(R.string.live_ending_title))
+            .setContentText(getString(R.string.live_ending_body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        try {
+            manager.notify("ending", GROUP_NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Couldn't notify", e)
         }
     }
 
@@ -413,6 +463,8 @@ class LiveShareService : Service() {
         val manager = getSystemService(LocationManager::class.java)
         listener?.let { l -> manager?.let { LocationManagerCompat.removeUpdates(it, l) } }
         listener = null
+        handler.removeCallbacks(heartbeat)
+        lastLocation = null
     }
 
     /** Stops sharing: removes this phone's location (the whole session if it's yours). */
@@ -429,6 +481,7 @@ class LiveShareService : Service() {
         stopUpdates()
         stopWatching()
         handler.removeCallbacks(expire)
+        handler.removeCallbacks(warnEnding)
         active = null
         uid = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -439,6 +492,7 @@ class LiveShareService : Service() {
         stopUpdates()
         stopWatching()
         handler.removeCallbacks(expire)
+        handler.removeCallbacks(warnEnding)
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -447,6 +501,8 @@ class LiveShareService : Service() {
         private const val TAG = "PinpointLive"
         private const val CHANNEL = "live_location"
         private const val NOTIFICATION_ID = 7
+        private const val HEARTBEAT_MS = 60_000L
+        private const val WARN_BEFORE_MS = 5 * 60_000L
         private const val GROUP_CHANNEL = "group_alerts"
         private const val SOS_CHANNEL = "group_sos_alarm"
         private const val OLD_SOS_CHANNEL = "group_sos"

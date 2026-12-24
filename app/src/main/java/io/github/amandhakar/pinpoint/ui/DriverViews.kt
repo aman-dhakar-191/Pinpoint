@@ -1,5 +1,9 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,8 +25,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -138,7 +142,18 @@ fun DriverSheet(driver: DriverUi, state: PinpointState, actions: MapActions) {
             Spacer(Modifier.height(12.dp))
 
             if (driver.busy) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 24.dp)) {
+                // Your own landmark and typing are ready while the search runs.
+                driver.own?.let { own ->
+                    OptionRow(
+                        selected = true,
+                        title = own.text,
+                        detail = stringResource(R.string.driver_own_detail),
+                        onClick = {},
+                        onRemove = actions::removeOwnLandmark,
+                    )
+                }
+                OwnLandmarkEditor(driver.own, actions)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 16.dp)) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
                     Text(stringResource(R.string.driver_finding))
@@ -146,6 +161,7 @@ fun DriverSheet(driver: DriverUi, state: PinpointState, actions: MapActions) {
             } else {
                 DriverBody(driver, state, actions)
             }
+            SnackbarHost(LocalSnackbar.current)
         }
     }
 
@@ -173,7 +189,8 @@ private fun DriverBody(driver: DriverUi, state: PinpointState, actions: MapActio
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Your own line is as you typed it, so there's no language to pick.
+            if (driver.chosen >= 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DriverLang.entries.forEach { lang ->
                     FilterChip(
                         selected = state.driverLang == lang,
@@ -294,7 +311,7 @@ private fun OptionRow(
         }
         if (onRemove != null) {
             IconButton(onClick = onRemove) {
-                Icon(Icons.Filled.Close, contentDescription = stringResource(removeLabel))
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(removeLabel))
             }
         }
     }
@@ -307,7 +324,7 @@ private fun OwnLandmarkEditor(own: OwnLandmark?, actions: MapActions) {
     if (!editing) {
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = actions::markLandmarkOnMap, modifier = Modifier.heightIn(min = 48.dp)) {
-            Icon(Icons.Filled.Place, contentDescription = null, Modifier.size(18.dp))
+            Icon(Icons.Rounded.Place, contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.driver_mark))
         }
@@ -349,26 +366,38 @@ private fun Note(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** The line in big letters, for the driver to read off the phone. A tap anywhere closes it. */
+/** The line in big letters, for the driver to read off the phone. The screen stays bright. */
 @Composable
 private fun BigLine(line: String, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val view = LocalView.current
+        DisposableEffect(Unit) {
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = false }
+        }
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .clickable(onClickLabel = stringResource(R.string.driver_big_close), onClick = onClose)
-                .padding(24.dp),
+                .clickable(onClickLabel = stringResource(R.string.driver_big_close), onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 line,
                 color = Color.White,
+                fontFamily = TitleFont,
                 fontSize = if (line.length > 60) 34.sp else 42.sp,
                 lineHeight = if (line.length > 60) 44.sp else 54.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 96.dp),
             )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.driver_close), tint = Color.White)
+            }
         }
     }
 }

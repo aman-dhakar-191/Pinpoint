@@ -114,7 +114,7 @@
     <string name="live_leave">Leave</string>
     <string name="live_stop_following">Stop following</string>
     <string name="live_share_text">Let\'s see each other on Pinpoint until %1$s. Tap to join: %2$s (or enter the code %3$s in Pinpoint).</string>
-    <string name="live_error_rules">Pinpoint needs the updated database rules. In Firebase, publish the rules from the Pinpoint repo, then try again.</string>
+    <string name="live_error_rules">That didn\'t go through. Check your connection and try again.</string>
 
     <string name="for_15_min">15 min</string>
     <string name="for_1_hour">1 hour</string>
@@ -132,7 +132,7 @@
     <string name="live_needs_location_on">Turn on location to share it.</string>
     <string name="live_error_create">Couldn\'t start sharing. Check your connection and try again.</string>
     <string name="live_error_sign_in">Couldn\'t sign in to share. In Firebase, check that Anonymous sign-in is turned on.</string>
-    <string name="live_error_denied">The sharing server refused this. In Firebase, publish the Pinpoint database rules, then try again.</string>
+    <string name="live_error_denied">The sharing server refused this. Try again later.</string>
     <string name="live_bad_code">That code doesn\'t look right. It has 10 letters and numbers.</string>
     <string name="live_not_found">No live location with that code. It may have ended.</string>
     <string name="live_own_code">That\'s your own code.</string>
@@ -145,7 +145,7 @@
     <string name="live_no_target">Nobody else\'s location is in yet.</string>
     <string name="live_full">This group is full. Up to 10 people can share together.</string>
     <string name="live_followed_left">The friend you were following left, so navigation stopped.</string>
-    <string name="live_cap_reached">Route updates paused for this trip to keep navigation within the free tier. End and tap Navigate to update.</string>
+    <string name="live_cap_reached">Route updates paused for this trip to keep navigation within the free tier. End, then tap Follow or Meet in the middle to update.</string>
 
     <string name="live_channel">Live location</string>
     <string name="live_notification_title">Sharing your live location</string>
@@ -189,7 +189,6 @@
     <string name="nav_channel">Navigation</string>
     <string name="nav_navigating">Navigating</string>
     <string name="nav_heading_to">To %1$s</string>
-    <string name="nav_in_distance">In %1$s, %2$s</string>
     <string name="nav_continue">continue on the route</string>
     <string name="nav_rerouting">Finding a new route</string>
     <string name="nav_rerouting_short">Rerouting</string>
@@ -375,7 +374,7 @@
     <!-- Meetup planner: friends' places, without live sharing -->
     <string name="meetup_open">Meetup</string>
     <string name="meetup_title">Plan a meetup</string>
-    <string name="meetup_body">Add where each friend will be coming from. Pinpoint finds well-rated places near the middle and puts first the ones where nobody travels much further than the others. Nobody needs to share their location. Distances are in a straight line.</string>
+    <string name="meetup_body">Pinpoint finds well-rated places where nobody travels much further than the others.</string>
     <string name="meetup_people">Who\'s coming</string>
     <string name="meetup_you_here">You, from where you are</string>
     <string name="meetup_you_no_location">You (your location isn\'t in yet)</string>
@@ -545,7 +544,6 @@
     <string name="group_bar_my_sos">Your SOS is out</string>
     <string name="group_bar_far">%1$s is past the gap</string>
     <string name="group_bar_you_far">You\'re past the gap</string>
-    <string name="live_fold">Fold the group card</string>
     <string name="live_end_first">End navigation to follow or go somewhere else.</string>
 
     <!-- Asking before the leader ends the group -->
@@ -560,4 +558,34 @@
     <string name="pin_expand">Show photos and details</string>
     <string name="pin_collapse">Hide photos and details</string>
     <string name="pin_details_button">Photos</string>
+    <string name="undo">Undo</string>
+    <string name="try_again">Try again</string>
+    <string name="arrival_title">You\'ve arrived</string>
+    <string name="offline">You\'re offline. Positions may be old.</string>
+    <string name="no_connection">No internet connection. Check it and try again.</string>
+    <string name="friend_updated">Updated %1$s ago</string>
+    <string name="show_everyone">Show everyone</string>
+    <string name="more_options">More options</string>
+    <string name="notifications_off">Notifications are off, so an SOS can\'t reach you.</string>
+    <string name="turn_on_notifications">Turn on</string>
+    <string name="sos_confirm_ok">Yes, I\'m OK</string>
+    <string name="sos_keep">Keep SOS</string>
+    <string name="status_custom">Write status</string>
+    <string name="live_ending_title">Sharing ends in 5 minutes</string>
+    <string name="live_ending_body">Start again from Friends if you still need it.</string>
+    <string name="meetup_need_one_more">Your location isn\'t in yet, so add one more person.</string>
+    <string name="meetup_limits">Limits and costs</string>
+    <string name="meetup_cleared">Meetup cleared</string>
+    <string name="meetup_person_removed">%1$s removed</string>
+    <string name="recent_cleared">Recent places cleared</string>
+    <string name="landmark_removed">Landmark removed</string>
+    <string name="nav_ending">Ending navigation</string>
+    <string name="nav_keep_going">Keep going</string>
+    <string name="nav_end">End</string>
+    <string name="nav_mute_short">Mute</string>
+    <string name="nav_unmute_short">Unmute</string>
+    <string name="map_link_opening">Opening the link…</string>
+    <string name="map_link_after_trip">That place will open when this trip ends.</string>
+    <string name="driver_close">Close</string>
+    <string name="route_cancelled">Route cancelled.</string>
 </resources>

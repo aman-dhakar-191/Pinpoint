@@ -1,5 +1,17 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.vectorResource
 import android.graphics.Bitmap
 import android.text.format.DateFormat
 import androidx.compose.foundation.Image
@@ -23,12 +35,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,12 +99,13 @@ interface PlaceDetailsActions {
 internal fun PlaceSummaryLine(d: PlaceDetails) {
     val context = LocalContext.current
     val open = MaterialTheme.colorScheme.primary
+    val stars = if (isSystemInDarkTheme()) StarColor else StarColorOnLight
     val closed = MaterialTheme.colorScheme.error
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val parts = mutableListOf<androidx.compose.ui.text.AnnotatedString>()
     d.rating?.let { rating ->
         parts += buildAnnotatedString {
-            withStyle(SpanStyle(color = StarColor)) { append("★ ") }
+            withStyle(SpanStyle(color = stars)) { append("★ ") }
             append(String.format(Locale.getDefault(), "%.1f", rating))
             d.ratingCount?.let { withStyle(SpanStyle(color = muted)) { append(" (${NumberFormat.getIntegerInstance().format(it)})") } }
         }
@@ -183,11 +196,11 @@ internal fun PlaceDetailsSection(state: PinpointState, actions: PlaceDetailsActi
         d.priceLevel != null || d.priceRange != null || d.reviews.isNotEmpty() || d.type != null
     if (!hasMore) return
     TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Icon(Icons.Filled.Info, contentDescription = null, Modifier.size(18.dp))
+        Icon(Icons.Rounded.Info, contentDescription = null, Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(stringResource(if (expanded) R.string.details_less else R.string.details_more))
         Spacer(Modifier.width(4.dp))
-        Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = null, Modifier.size(18.dp))
+        Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null, Modifier.size(18.dp))
     }
     if (expanded) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { MoreAboutPlace(d) }
@@ -204,15 +217,15 @@ private fun MoreAboutPlace(d: PlaceDetails) {
     if (kind.isNotEmpty()) Text(kind, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     d.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     d.phone?.let { phone ->
-        DetailRow(Icons.Filled.Phone, phone, link = true) { open("tel:${d.phoneDial ?: phone}") }
+        DetailRow(Icons.Rounded.Phone, phone, link = true) { open("tel:${d.phoneDial ?: phone}") }
     }
     d.website?.let { site ->
         val host = runCatching { android.net.Uri.parse(site).host?.removePrefix("www.") }.getOrNull() ?: site
-        DetailRow(Icons.Filled.Info, host, link = true) { open(site) }
+        DetailRow(ImageVector.vectorResource(R.drawable.ic_web), host, link = true) { open(site) }
     }
     if (d.hours.isNotEmpty()) {
         Row(verticalAlignment = Alignment.Top) {
-            Icon(Icons.Filled.DateRange, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Rounded.DateRange, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
             Column {
                 d.hours.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -240,7 +253,7 @@ private fun DetailRow(icon: ImageVector, text: String, link: Boolean, onClick: (
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -259,14 +272,15 @@ private fun DetailRow(icon: ImageVector, text: String, link: Boolean, onClick: (
 @Composable
 private fun ReviewItem(r: io.github.amandhakar.pinpoint.places.PlaceReview) {
     var full by remember { mutableStateOf(false) }
+    val starColor = if (isSystemInDarkTheme()) StarColor else StarColorOnLight
     val emptyStar = MaterialTheme.colorScheme.outline
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.clickable { full = !full }) {
         Text(
             buildAnnotatedString {
                 r.rating?.let { stars ->
-                    withStyle(SpanStyle(color = StarColor)) { append("★".repeat(stars)) }
-                    withStyle(SpanStyle(color = emptyStar)) { append("★".repeat(5 - stars)) }
+                    withStyle(SpanStyle(color = starColor)) { append("★".repeat(stars)) }
+                    withStyle(SpanStyle(color = emptyStar)) { append("☆".repeat(5 - stars)) }
                     append("  ")
                 }
                 append(r.author)
@@ -294,6 +308,8 @@ private fun priceText(level: PriceLevel): Int = when (level) {
 }
 
 private val StarColor = Color(0xFFFBBC04)
+/** Darker, so it reads on white. */
+private val StarColorOnLight = Color(0xFF9A6B00)
 
 /** What a photo looks like while it loads, after it loads, or when it can't. */
 private sealed interface PhotoUi {
@@ -363,10 +379,49 @@ private fun PhotoViewer(photos: List<PlacePhoto>, start: Int, actions: PlaceDeta
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val pager = rememberPagerState(initialPage = start) { photos.size }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+            // Pinch to zoom; while zoomed a drag moves the photo, otherwise a swipe down closes.
+            var scale by remember { mutableFloatStateOf(1f) }
+            var shift by remember { mutableStateOf(Offset.Zero) }
+            var pulled by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(pager.currentPage) {
+                scale = 1f
+                shift = Offset.Zero
+            }
+            val zoom = rememberTransformableState { change, pan, _ ->
+                scale = (scale * change).coerceIn(1f, 4f)
+                shift = if (scale == 1f) Offset.Zero else shift + pan * scale
+            }
+            val closeAt = with(LocalDensity.current) { 96.dp.toPx() }
+            HorizontalPager(
+                pager,
+                Modifier
+                    .fillMaxSize()
+                    .draggable(
+                        rememberDraggableState { pulled += it },
+                        Orientation.Vertical,
+                        enabled = scale == 1f,
+                        onDragStarted = { pulled = 0f },
+                        onDragStopped = { if (pulled > closeAt) onDismiss() else pulled = 0f },
+                    )
+                    .graphicsLayer { translationY = pulled.coerceAtLeast(0f) },
+                userScrollEnabled = scale == 1f,
+            ) { page ->
                 val photo = photos[page]
                 val ui = rememberPhoto(photo, actions)
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .transformable(zoom, canPan = { scale > 1f })
+                        .graphicsLayer {
+                            if (page == pager.currentPage) {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = shift.x
+                                translationY = shift.y
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
                     when (ui) {
                         is PhotoUi.Shown -> Image(
                             ui.bitmap.asImageBitmap(),
@@ -394,8 +449,8 @@ private fun PhotoViewer(photos: List<PlacePhoto>, start: Int, actions: PlaceDeta
                     .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
-            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = 8.dp)) {
-                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.details_close_photo), tint = Color.White)
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.details_close_photo), tint = Color.White)
             }
         }
     }

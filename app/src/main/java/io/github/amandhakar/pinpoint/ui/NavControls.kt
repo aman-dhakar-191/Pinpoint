@@ -1,5 +1,7 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.foundation.layout.height
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -17,7 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -75,7 +77,7 @@ private fun EndButton(state: PinpointState, actions: MapActions) {
     if (!state.endingNav) {
         ExtendedFloatingActionButton(
             onClick = actions::endNavigation,
-            icon = { Icon(Icons.Filled.Close, contentDescription = null) },
+            icon = { Icon(Icons.Rounded.Close, contentDescription = null) },
             text = {
                 Text(stringResource(if (state.liveGoal == LiveGoal.FOLLOW) R.string.live_stop_following else R.string.end_navigation))
             },
@@ -186,6 +188,16 @@ fun GroupSheet(live: LiveUi, state: PinpointState, actions: LiveActions) {
                 actions.regroup()
             }
 
+            override fun showOnMap(uid: String) {
+                state.groupOpen = false
+                actions.showOnMap(uid)
+            }
+
+            override fun showEveryone() {
+                state.groupOpen = false
+                actions.showEveryone()
+            }
+
             override fun stopLive() {
                 state.groupOpen = false
                 actions.stopLive()
@@ -194,13 +206,16 @@ fun GroupSheet(live: LiveUi, state: PinpointState, actions: LiveActions) {
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = { state.groupOpen = false }, sheetState = sheet) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-        ) {
-            LiveCard(live, state, closing)
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            // The card scrolls; SOS stays put below it.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                LiveCard(live, state, closing)
+            }
+            SnackbarHost(LocalSnackbar.current)
+            if (live.friends.isNotEmpty() && !live.mySos && state.sosEnabled) {
+                Spacer(Modifier.height(10.dp))
+                SosButton(actions, large = true)
+            }
         }
     }
 }

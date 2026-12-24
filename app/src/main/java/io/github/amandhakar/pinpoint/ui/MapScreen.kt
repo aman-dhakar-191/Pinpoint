@@ -1,6 +1,33 @@
 package io.github.amandhakar.pinpoint.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -8,7 +35,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -16,11 +42,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.painterResource
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.AssistChip
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
@@ -37,15 +62,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +109,9 @@ interface MapActions : PlaceDetailsActions {
     fun hideLocationCard()
     fun recenter()
     fun startNavigation()
+
+    /** Gives up on the route Pinpoint is waiting for. */
+    fun cancelRoute()
     fun clearPin()
 
     /** End: stops navigating after a few seconds, unless [keepNavigating] is called first. */
@@ -149,6 +175,12 @@ interface MapActions : PlaceDetailsActions {
     fun removeMarkedLandmark(index: Int)
 }
 
+/** Lets sheets, which sit in their own window, show the same messages and their Undo. */
+val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
+
+/** What the bottom of the map shows. */
+private enum class BottomMode { DOCK, PIN, ARRIVED, NONE }
+
 /**
  * Everything drawn on top of the map. The map itself (the Navigation SDK's view) sits underneath
  * in a plain Android layout; taps that land on no card or button go through to it.
@@ -167,150 +199,232 @@ fun MapOverlay(
         return
     }
     val snackbar = remember { SnackbarHostState() }
-    val message = state.message
-    val messageText = message?.let { stringResource(it.text) }
-    LaunchedEffect(message) {
-        if (messageText != null) snackbar.showSnackbar(messageText)
-    }
+    SnackbarMessages(state, snackbar)
 
     val guiding = state.phase == NavPhase.GUIDING
+    val picking = state.meetupPick?.onMap == true
     BackHandler(enabled = guiding) { actions.leaveWhileNavigating() }
-    BackHandler(enabled = !guiding && state.pin != null && !state.searching) { actions.clearPin() }
+    BackHandler(enabled = !guiding && state.pin != null && !state.searching) {
+        if (state.phase == NavPhase.ROUTING) actions.cancelRoute() else actions.clearPin()
+    }
     BackHandler(enabled = state.driverMarking) { actions.cancelMarkLandmark() }
+    BackHandler(enabled = picking) { meetupActions.cancelFriendPick() }
 
     val topHeight = remember { intArrayOf(0) }
     val bottomHeight = remember { intArrayOf(0) }
     fun report() = actions.overlayInsets(topHeight[0], bottomHeight[0])
 
-    Box(Modifier.fillMaxSize()) {
-        if (!guiding) {
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .onSizeChanged {
-                        topHeight[0] = it.height
-                        report()
-                    },
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
-                if (state.driverMarking) MarkLandmarkBanner(actions)
-                if (hasMapsKey) SearchBar(onClick = actions::openSearch, onSettings = actions::openAgentSettings)
-                if (hasMapsKey && state.savedPlaces.isNotEmpty() && state.live == null) {
-                    SavedShortcuts(state.savedPlaces, actions::showSaved)
-                }
-                if (!hasMapsKey) {
-                    InfoCard(
-                        title = stringResource(R.string.missing_key_title),
-                        body = stringResource(R.string.missing_key_body),
-                    )
-                }
-                if (!state.locationCardHidden) LocationCard(state, actions)
-                state.live?.let { live ->
-                    // Over a pin the card folds to one line, so the two never cover each other.
-                    if (state.pin != null) {
-                        GroupBar(live, state, liveActions, onOpen = { state.groupOpen = true })
-                    } else if (state.liveFolded) {
-                        GroupBar(live, state, liveActions, onOpen = { state.liveFolded = false })
-                    } else {
-                        LiveCard(live, state, liveActions, onFold = { state.liveFolded = true })
-                    }
-                }
-            }
-        }
-
-        // While navigating, End, mute and the group bar sit in the Navigation SDK's own control
-        // slot (see NavControls), so they never cover Google's buttons.
-        if (!guiding) {
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .onSizeChanged {
-                        bottomHeight[0] = it.height
-                        report()
-                    },
-                horizontalAlignment = Alignment.End,
-            ) {
-                val pin = state.pin
-                if (pin == null && !state.droppedAPin && hasMapsKey) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                    ) {
-                        Text(
-                            stringResource(R.string.long_press_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    CompositionLocalProvider(LocalSnackbar provides snackbar) {
+        Box(Modifier.fillMaxSize()) {
+            if (!guiding) {
+                Column(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged {
+                            topHeight[0] = it.height
+                            report()
+                        }
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.meetupPick?.takeIf { it.onMap }?.let { MeetupPickBanner(it, meetupActions) }
+                    if (state.driverMarking) MarkLandmarkBanner(actions)
+                    if (!hasMapsKey) {
+                        InfoCard(
+                            title = stringResource(R.string.missing_key_title),
+                            body = stringResource(R.string.missing_key_body),
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    if (!state.locationCardHidden) LocationCard(state, actions)
                 }
-                // With a pin up, its card gets the room: Meetup and Friends come back when it closes.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        // Planning a meetup needs no live sharing, just everyone's starting point.
-                        if (hasMapsKey && state.live == null && pin == null) {
-                            ExtendedFloatingActionButton(
-                                onClick = meetupActions::openMeetup,
-                                icon = { Icon(Icons.Filled.Place, contentDescription = null) },
-                                text = { Text(stringResource(R.string.meetup_open)) },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        if (state.liveAvailable && state.live == null && pin == null) {
-                            ExtendedFloatingActionButton(
-                                onClick = liveActions::openLive,
-                                icon = { Icon(painterResource(R.drawable.ic_group), contentDescription = null) },
-                                text = { Text(stringResource(R.string.friends)) },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    FloatingActionButton(
-                        onClick = actions::recenter,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.primary,
+
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    if (!state.searching) SnackbarHost(snackbar)
+                    Column(
+                        Modifier.fillMaxWidth().onSizeChanged {
+                            bottomHeight[0] = it.height
+                            report()
+                        },
                     ) {
-                        Icon(painterResource(R.drawable.ic_my_location), contentDescription = stringResource(R.string.my_location))
+                        BottomArea(state, hasMapsKey, actions, liveActions, meetupActions, picking)
                     }
                 }
-                if (pin != null) {
-                    Spacer(Modifier.height(12.dp))
-                    PinCard(state, pin.latitude, pin.longitude, actions)
-                }
+            }
+
+            // While navigating, End, mute and the group bar sit in the Navigation SDK's own control
+            // slot (see NavControls), so they never cover Google's buttons.
+            AnimatedVisibility(
+                visible = state.searching,
+                enter = slideInVertically(moveSpring()) { it / 5 } + fadeIn(),
+                exit = fadeOut(),
+            ) { SearchPanel(state, actions) }
+
+            if (state.searching || guiding) {
+                SnackbarHost(
+                    snackbar,
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(bottom = if (!guiding) 0.dp else if (state.live == null) 176.dp else 240.dp),
+                )
             }
         }
 
-        if (state.searching) SearchPanel(state, actions)
+        LaunchedEffect(guiding) {
+            // During guidance the Navigation SDK lays out its own header and footer.
+            if (guiding) actions.overlayInsets(0, 0) else report()
+        }
 
-        SnackbarHost(
-            snackbar,
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = if (!guiding) 0.dp else if (state.live == null) 176.dp else 240.dp),
+        state.driver?.takeIf { !state.driverMarking }?.let { DriverSheet(it, state, actions) }
+        state.landmarkDraft?.let { NameLandmarkDialog(it, actions) }
+        if (state.groupOpen) state.live?.let { GroupSheet(it, state, liveActions) }
+        LiveDialogs(state, liveActions)
+        if (state.meetupOpen) MeetupSheet(state, meetupActions)
+        if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
+    }
+}
+
+/** Shows the latest message, once, with Undo when it has one. */
+@Composable
+private fun SnackbarMessages(state: PinpointState, snackbar: SnackbarHostState) {
+    val message = state.message ?: return
+    val text = if (message.arg != null) stringResource(message.text, message.arg) else stringResource(message.text)
+    val undo = stringResource(R.string.undo)
+    LaunchedEffect(message.id) {
+        val result = snackbar.showSnackbar(
+            text,
+            actionLabel = undo.takeIf { message.undo != null },
+            duration = if (message.undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
+        state.shown(message.id)
+    }
+}
+
+/** Buttons over the map, then the dock, the pin's card or the arrival card. */
+@Composable
+private fun BottomArea(
+    state: PinpointState,
+    hasMapsKey: Boolean,
+    actions: MapActions,
+    liveActions: LiveActions,
+    meetupActions: MeetupActions,
+    picking: Boolean,
+) {
+    if (!hasMapsKey) return
+    val pin = state.pin
+    val mode = when {
+        state.driverMarking || picking -> BottomMode.NONE
+        pin != null && state.arrived -> BottomMode.ARRIVED
+        pin != null -> BottomMode.PIN
+        else -> BottomMode.DOCK
+    }
+    // Kept so a card that is leaving still has its place to draw.
+    var lastPin by remember { mutableStateOf(pin) }
+    if (pin != null) lastPin = pin
+
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+    ) {
+        if (mode == BottomMode.PIN) {
+            FloatingActionButton(
+                onClick = actions::openSearch,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.search_hint)) }
+        }
+        FloatingActionButton(
+            onClick = actions::recenter,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.primary,
+        ) { Icon(painterResource(R.drawable.ic_my_location), contentDescription = stringResource(R.string.my_location)) }
+    }
+
+    AnimatedContent(
+        targetState = mode,
+        transitionSpec = { (slideInVertically(moveSpring()) { it / 3 } + fadeIn()) togetherWith fadeOut(tween(90)) },
+        label = "bottom",
+    ) { shown ->
+        val at = lastPin
+        when (shown) {
+            BottomMode.DOCK -> HomeDock(state, actions, liveActions, meetupActions)
+            BottomMode.PIN -> if (at != null) {
+                Column {
+                    state.live?.let { live ->
+                        GroupBar(
+                            live,
+                            state,
+                            liveActions,
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
+                            onOpen = { state.groupOpen = true },
+                        )
+                    }
+                    PinCard(state, at.latitude, at.longitude, actions)
+                }
+            }
+            BottomMode.ARRIVED -> ArrivalCard(state, actions)
+            BottomMode.NONE -> Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
+        }
+    }
+}
+
+/** A sheet resting on the bottom edge, where the thumb is. */
+@Composable
+private fun BottomSheetSurface(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
         )
     }
+}
 
-    LaunchedEffect(guiding) {
-        // During guidance the Navigation SDK lays out its own header and footer.
-        if (guiding) actions.overlayInsets(0, 0) else report()
+/** Search, saved places, Meetup and Friends, all under the thumb. */
+@Composable
+private fun HomeDock(state: PinpointState, actions: MapActions, liveActions: LiveActions, meetupActions: MeetupActions) {
+    BottomSheetSurface {
+        if (state.showHint) {
+            Text(
+                stringResource(R.string.long_press_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+        SearchBar(onClick = actions::openSearch, onSettings = actions::openAgentSettings)
+        state.live?.let { live ->
+            GroupBar(live, state, liveActions, Modifier.fillMaxWidth(), onOpen = { state.groupOpen = true })
+        }
+        if (state.savedPlaces.isNotEmpty()) SavedShortcuts(state.savedPlaces, actions::showSaved)
+        if (state.live == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Planning a meetup needs no live sharing, just everyone's starting point.
+                DockButton(stringResource(R.string.meetup_open), rememberVectorPainter(Icons.Rounded.Place), meetupActions::openMeetup, Modifier.weight(1f))
+                if (state.liveAvailable) {
+                    DockButton(stringResource(R.string.friends), painterResource(R.drawable.ic_group), liveActions::openLive, Modifier.weight(1f))
+                }
+            }
+        }
     }
+}
 
-    state.driver?.takeIf { !state.driverMarking }?.let { DriverSheet(it, state, actions) }
-    state.landmarkDraft?.let { NameLandmarkDialog(it, actions) }
-    if (state.groupOpen) state.live?.let { GroupSheet(it, state, liveActions) }
-    LiveDialogs(state, liveActions)
-    if (state.meetupOpen) MeetupSheet(state, meetupActions)
-    if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
+@Composable
+private fun DockButton(label: String, icon: Painter, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 52.dp).pressShrink()) {
+        Icon(icon, contentDescription = null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label)
+    }
 }
 
 @Composable
@@ -319,11 +433,10 @@ private fun SearchBar(onClick: () -> Unit, onSettings: () -> Unit) {
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp).pressShrink(),
     ) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Search, contentDescription = null)
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Search, contentDescription = null)
             Spacer(Modifier.width(12.dp))
             Text(
                 stringResource(R.string.search_hint),
@@ -332,7 +445,7 @@ private fun SearchBar(onClick: () -> Unit, onSettings: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = onSettings) {
-                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.agent_open))
+                Icon(painterResource(R.drawable.ic_agent), contentDescription = stringResource(R.string.agent_open))
             }
         }
     }
@@ -375,7 +488,11 @@ internal fun InfoCard(
     onAction: () -> Unit = {},
     onDismiss: (() -> Unit)? = null,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+    ) {
         Column(Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
@@ -431,114 +548,133 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
         },
     )
     val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) 0.36f else 0.16f).dp
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, end = 4.dp, bottom = 12.dp)) {
-            val toggleLabel = stringResource(if (open) R.string.pin_collapse else R.string.pin_expand)
+    BottomSheetSurface {
+        val toggleLabel = stringResource(if (open) R.string.pin_collapse else R.string.pin_expand)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(drag)
+                .clickable(onClickLabel = toggleLabel) { open = !open }
+                .semantics { contentDescription = toggleLabel }
+                .height(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+        }
+        Row(drag, verticalAlignment = Alignment.Top) {
+            val photo = state.pinDetails?.photos?.firstOrNull()?.let { actions.cachedPhoto(it) }
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .then(drag)
-                    .clickable(onClickLabel = toggleLabel) { open = !open }
-                    .semantics { contentDescription = toggleLabel }
-                    .height(24.dp),
+                    .size(56.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
-            }
-            Row(drag, verticalAlignment = Alignment.Top) {
-                Box(Modifier.padding(top = 12.dp)) {
-                    if (savedHere != null) {
-                        SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary)
-                    } else {
-                        Icon(Icons.Filled.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    }
+                if (photo != null) {
+                    Image(photo.asImageBitmap(), contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else if (savedHere != null) {
+                    SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Rounded.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f).padding(top = 12.dp)) {
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    state.pinAddress ?: formatLatLng(lat, lng),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                state.pinDistance?.let {
                     Text(
-                        title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
+                        distanceText(it),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Text(
-                        state.pinAddress ?: formatLatLng(lat, lng),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    state.pinDistance?.let {
-                        Text(
-                            distanceText(it),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    state.pinDetails?.let { PlaceSummaryLine(it) }
                 }
-                IconButton(onClick = actions::clearPin, enabled = !routing) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_pin))
-                }
+                state.pinDetails?.let { PlaceSummaryLine(it) }
             }
-            // Routes to a meetup spot show straight away; photos and details once the sheet is up.
-            if (open || state.meetupRouteSpot != null) {
-                Column(Modifier.padding(end = 12.dp).heightIn(max = middleMax).verticalScroll(rememberScrollState())) {
-                    MeetupRouteList(state)
-                    if (open) PlaceDetailsSection(state, actions)
-                }
+            IconButton(onClick = { if (routing) actions.cancelRoute() else actions.clearPin() }) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(if (routing) R.string.cancel else R.string.close_pin))
             }
-            Column(Modifier.padding(end = 12.dp)) {
-                Spacer(Modifier.height(8.dp))
-                TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { saving = true }, enabled = !routing, modifier = Modifier.heightIn(min = 48.dp)) {
-                        if (savedHere != null) {
-                            SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
-                        } else {
-                            Icon(Icons.Filled.Star, contentDescription = null, Modifier.size(18.dp))
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(if (savedHere == null) R.string.save else R.string.saved_edit))
-                    }
-                    Button(
-                        onClick = actions::startNavigation,
-                        enabled = !routing,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) {
-                        if (routing) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.finding_route))
-                        } else {
-                            Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.start_navigation))
-                        }
-                    }
+        }
+        // Routes to a meetup spot show straight away; photos and details once the sheet is up.
+        if (open || state.meetupRouteSpot != null) {
+            Column(Modifier.animateContentSize(moveSpring()).heightIn(max = middleMax).verticalScroll(rememberScrollState())) {
+                MeetupRouteList(state)
+                if (open) PlaceDetailsSection(state, actions)
+            }
+        }
+        TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
+        Button(
+            onClick = { if (routing) actions.cancelRoute() else actions.startNavigation() },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressShrink(),
+        ) {
+            if (routing) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.finding_route) + " · " + stringResource(R.string.cancel))
+            } else {
+                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.start_navigation))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = { saving = true }, enabled = !routing, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                if (savedHere != null) {
+                    SavedIcon(savedHere.kind, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
+                } else {
+                    Icon(Icons.Rounded.Star, contentDescription = null, Modifier.size(18.dp))
                 }
-                Row {
-                    TextButton(onClick = actions::openDriver, enabled = !routing, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Filled.Person, contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.driver_open))
-                    }
-                    if (!open && state.pinPlaceId != null) {
-                        TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Icon(Icons.Filled.Info, contentDescription = null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.pin_details_button))
-                        }
-                    }
-                }
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(if (savedHere == null) R.string.save else R.string.saved_edit), maxLines = 1)
+            }
+            FilledTonalButton(onClick = actions::openDriver, enabled = !routing, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Icon(Icons.Rounded.Person, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.driver_open), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/** Saved places as one-tap chips under the search bar. A tap shows the place; Start navigates. */
+/** You got there: the place, Done, and Tell the driver while you're still in the cab. */
+@Composable
+private fun ArrivalCard(state: PinpointState, actions: MapActions) {
+    BottomSheetSurface {
+        Text(
+            stringResource(R.string.arrival_title),
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+        state.pinName?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Button(onClick = actions::clearPin, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressShrink()) {
+            Text(stringResource(R.string.done))
+        }
+        FilledTonalButton(onClick = actions::openDriver, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Icon(Icons.Rounded.Person, contentDescription = null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.driver_open))
+        }
+    }
+}
+
+/** Saved places as one-tap chips. A tap shows the place; Start navigates. */
 @Composable
 private fun SavedShortcuts(saved: List<SavedPlace>, onShow: (SavedPlace) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -548,9 +684,10 @@ private fun SavedShortcuts(saved: List<SavedPlace>, onShow: (SavedPlace) -> Unit
                 onClick = { onShow(place) },
                 label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { SavedIcon(place.kind, tint = MaterialTheme.colorScheme.primary, size = 18.dp) },
+                shape = CircleShape,
                 colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                elevation = AssistChipDefaults.assistChipElevation(elevation = 2.dp),
                 border = null,
+                modifier = Modifier.heightIn(min = 40.dp),
             )
         }
     }

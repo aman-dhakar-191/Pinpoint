@@ -1,5 +1,10 @@
 package io.github.amandhakar.pinpoint.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.FilledTonalButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,9 +22,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,8 +71,8 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -108,7 +113,7 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else if (state.searchQuery.isNotEmpty()) {
                             IconButton(onClick = { actions.searchChanged("") }) {
-                                Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.search_clear))
+                                Icon(Icons.Rounded.Clear, contentDescription = stringResource(R.string.search_clear))
                             }
                         }
                     },
@@ -117,7 +122,8 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
             }
             HorizontalDivider()
 
-            val showRecent = state.searchQuery.isBlank()
+            // Saved and recent stay until there's enough typed to search.
+            val showRecent = state.searchQuery.trim().length < 2
             val places = if (showRecent) state.recentPlaces else state.searchResults
             var renaming by remember { mutableStateOf<SavedPlace?>(null) }
             renaming?.let { target ->
@@ -133,20 +139,23 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
             LazyColumn(Modifier.fillMaxSize()) {
                 if (showRecent && state.choosingFor == null) {
                     item { SectionTitle(stringResource(R.string.saved_section)) }
-                    listOf(SavedKind.HOME, SavedKind.WORK).forEach { kind ->
-                        if (Saved.of(state.savedPlaces, kind) == null) {
-                            item(key = "add-${kind.key}") {
-                                AddSavedRow(kind) {
-                                    keyboard?.hide()
-                                    actions.chooseSavedPlace(kind)
-                                }
+                    // Home, then Work, saved or to add, then the rest.
+                    val rows: List<Pair<SavedKind, SavedPlace?>> =
+                        listOf(SavedKind.HOME, SavedKind.WORK).map { it to Saved.of(state.savedPlaces, it) } +
+                            state.savedPlaces.filter { it.kind == SavedKind.OTHER }.map { it.kind to it }
+                    items(rows, key = { (kind, saved) -> saved?.id ?: "add-${kind.key}" }) { (kind, saved) ->
+                        if (saved == null) {
+                            AddSavedRow(kind) {
+                                keyboard?.hide()
+                                actions.chooseSavedPlace(kind)
                             }
+                            return@items
                         }
-                    }
-                    items(state.savedPlaces, key = { it.id }) { saved ->
                         val pin = saved.asPinFor()
                         SavedRow(
                             saved,
+                            // While picking where a friend comes from, the arrow must not start navigation.
+                            canGo = state.meetupPick == null,
                             onShow = {
                                 keyboard?.hide()
                                 actions.pickPlace(pin)
@@ -189,7 +198,13 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                 }
                 val problem = state.searchProblem
                 if (!showRecent && problem != null) {
-                    item { Note(stringResource(problem)) }
+                    item {
+                        Note(stringResource(problem))
+                        FilledTonalButton(
+                            onClick = { actions.searchChanged(state.searchQuery) },
+                            modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.try_again)) }
+                    }
                 } else if (!showRecent && places.isEmpty() && !state.searchBusy && state.searchQuery.length >= 2) {
                     val none = if (Pillars.parseQuery(state.searchQuery) != null) R.string.search_no_pillar else R.string.search_no_results
                     item { Note(stringResource(none)) }
@@ -197,7 +212,7 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                 items(places) { place ->
                     PlaceRow(
                         place,
-                        icon = if (showRecent) painterResource(R.drawable.ic_history) else rememberVectorPainter(Icons.Filled.Place),
+                        icon = if (showRecent) painterResource(R.drawable.ic_history) else rememberVectorPainter(Icons.Rounded.Place),
                         onClick = {
                             keyboard?.hide()
                             actions.pickPlace(place)
@@ -276,6 +291,7 @@ private fun AddSavedRow(kind: SavedKind, onClick: () -> Unit) {
 @Composable
 private fun SavedRow(
     saved: SavedPlace,
+    canGo: Boolean,
     onShow: () -> Unit,
     onGo: () -> Unit,
     onChange: () -> Unit,
@@ -306,16 +322,18 @@ private fun SavedRow(
                 )
             }
         }
-        IconButton(onClick = onGo) {
-            Icon(
-                painterResource(R.drawable.ic_directions),
-                contentDescription = stringResource(R.string.saved_go, title),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+        if (canGo) {
+            IconButton(onClick = onGo) {
+                Icon(
+                    painterResource(R.drawable.ic_directions),
+                    contentDescription = stringResource(R.string.saved_go, title),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.saved_more, title))
+                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.saved_more, title))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (saved.kind == SavedKind.OTHER) {
