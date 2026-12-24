@@ -433,6 +433,11 @@
     <!-- AI agents (Agent Tools SDK) -->
     <string name="agent_open">AI agents</string>
     <string name="agent_title">AI agents</string>
+    <string name="agent_section_access">Access</string>
+    <string name="agent_section_location">Location</string>
+    <string name="agent_section_can">What agents can do</string>
+    <string name="agent_bg_value_always">All the time</string>
+    <string name="agent_bg_value_open">Only while open</string>
     <string name="agent_switch">Let AI agent apps use Pinpoint</string>
     <string name="agent_switch_body">Off by default. Each agent app also has to be allowed once, from a notification.</string>
     <string name="agent_tools_list">Agents can find places (your saved ones first), save places, tell you how long a trip takes, get navigation ready (it starts when you tap the notification), say where you are, and text your location to a number. They can\'t use SOS or the low-battery texts.</string>
