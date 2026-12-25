@@ -165,7 +165,7 @@ dependencies {
     implementation("com.google.firebase:firebase-database")
 
     // Tools for AI agent apps on the phone (see agent/PinpointAgentTools.kt)
-    implementation("aman-dhakar-191:agent-tools-sdk:0.15.0@aar")
+    implementation("aman-dhakar-191:agent-tools-sdk:0.17.0@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2") // needed by the Agent Tools SDK
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
