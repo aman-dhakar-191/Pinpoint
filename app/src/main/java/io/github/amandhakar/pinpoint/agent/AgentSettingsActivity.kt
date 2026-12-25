@@ -97,6 +97,7 @@ class AgentSettingsActivity : ComponentActivity() {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SettingRow(
                     title = stringResource(R.string.agent_apps),
+                    body = stringResource(R.string.agent_apps_body),
                     modifier = Modifier.clickable(role = Role.Button) { AgentTools.openAccessSettings(this@AgentSettingsActivity) },
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)

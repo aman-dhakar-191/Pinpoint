@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_background">#0F1118</color>
+    <!-- The shared Agent access screen (Agent Tools SDK) in Pinpoint's orange. -->
+    <color name="agent_tools_accent">#FFFFB77C</color>
+    <color name="agent_tools_on_accent">#FF0F1118</color>
 </resources>

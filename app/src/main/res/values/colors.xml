@@ -3,4 +3,7 @@
     <color name="ic_launcher_background">#9A4600</color>
     <!-- The window behind the map: what shows beside the system bars while navigating. -->
     <color name="window_background">#F7F7FA</color>
+    <!-- The shared Agent access screen (Agent Tools SDK) in Pinpoint's orange. -->
+    <color name="agent_tools_accent">#FF9A4600</color>
+    <color name="agent_tools_on_accent">#FFFFFFFF</color>
 </resources>
