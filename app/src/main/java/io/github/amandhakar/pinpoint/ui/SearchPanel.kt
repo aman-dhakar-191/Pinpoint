@@ -86,7 +86,9 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                     placeholder = {
                         val pick = state.meetupPick?.takeIf { !it.onMap }
                         Text(
-                            if (pick != null) {
+                            if (state.searchingFrom) {
+                                stringResource(R.string.from_search)
+                            } else if (pick != null) {
                                 stringResource(R.string.meetup_pick_search, pick.name)
                             } else {
                                 stringResource(
@@ -155,7 +157,7 @@ fun SearchPanel(state: PinpointState, actions: MapActions) {
                         SavedRow(
                             saved,
                             // While picking where a friend comes from, the arrow must not start navigation.
-                            canGo = state.meetupPick == null,
+                            canGo = state.meetupPick == null && !state.searchingFrom,
                             onShow = {
                                 keyboard?.hide()
                                 actions.pickPlace(pin)

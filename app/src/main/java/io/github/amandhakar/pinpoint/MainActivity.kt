@@ -124,6 +124,8 @@ import io.github.amandhakar.pinpoint.ui.END_UNDO_MS
 import io.github.amandhakar.pinpoint.ui.NavPhase
 import io.github.amandhakar.pinpoint.ui.PinpointMap
 import io.github.amandhakar.pinpoint.ui.PinpointState
+import io.github.amandhakar.pinpoint.ui.RoutePreview
+import io.github.amandhakar.pinpoint.ui.RouteStart
 import io.github.amandhakar.pinpoint.ui.PinpointTheme
 import java.util.Date
 import java.util.Locale
@@ -709,6 +711,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             state.showHint = false
             prefs.edit().putBoolean(KEY_SHOW_HINT, false).apply()
         }
+        // A new destination starts from My location again.
+        if (state.pin != position) clearPreview()
         // A new pin somewhere else isn't the meetup spot any more.
         if (state.meetupRouteSpot?.toLatLng() != position) clearMeetupRoutes()
         state.pin = position
@@ -786,6 +790,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         spotFromMeetup = null
         state.arrived = false
         clearMeetupRoutes()
+        clearPreview()
         state.pin = null
         state.pinName = null
         state.pinAddress = null
@@ -803,12 +808,14 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.searchQuery = ""
         state.searchResults = emptyList()
         state.searchProblem = null
+        state.searchingFrom = false
         state.searching = true
     }
 
     override fun closeSearch() {
         handler.removeCallbacks(runSearch)
         state.searching = false
+        state.searchingFrom = false
         state.searchBusy = false
         state.choosingFor = null
         // Backing out of a friend's search goes back to the planner.
@@ -845,9 +852,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     override fun pickPlace(place: Place) {
+        val forFrom = state.searchingFrom
         state.searchBusy = true
         search.resolve(place) { found ->
             state.searchBusy = false
+            // Backed out of picking a start: don't move the destination there instead.
+            if (forFrom && !state.searchingFrom) return@resolve
             if (found?.point == null) {
                 state.searchProblem = R.string.search_failed
                 return@resolve
@@ -865,11 +875,120 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 state.savedPlaces = saved.store(Saved.save(others, kind, found.name, found))
                 state.say(if (kind == SavedKind.HOME) R.string.saved_home_done else R.string.saved_work_done)
             }
+            if (forFrom) {
+                closeSearch()
+                chooseFrom(RouteStart(found.name, point))
+                return@resolve
+            }
             closeSearch()
             val position = LatLng(point.lat, point.lng)
             dropPin(position, found.name, found.address, found.placeId)
             map.moveTo(position, MY_LOCATION_ZOOM)
         }
+    }
+
+    // --- Route preview from a chosen start --------------------------------------------------
+
+    override fun openFrom() {
+        if (state.phase == NavPhase.IDLE) state.fromPicking = true
+    }
+
+    override fun closeFrom() {
+        state.fromPicking = false
+    }
+
+    override fun chooseFrom(start: RouteStart?) {
+        state.fromPicking = false
+        state.routeFrom = start
+        previewRoute()
+    }
+
+    override fun searchFrom() {
+        state.fromPicking = false
+        openSearch()
+        state.searchingFrom = state.searching
+    }
+
+    override fun previewRoute() {
+        previewWanted = true
+        handler.removeCallbacks(loadPreviewLater)
+        loadPreview()
+    }
+
+    /** Asks for the route only when a preview was asked for, since each one is a paid request. */
+    private fun loadPreview() {
+        if (state.pin == null || state.phase != NavPhase.IDLE) return
+        val request = ++previewRequest
+        state.previewProblem = null
+        val start = state.routeFrom?.point ?: myPoint()
+        when {
+            start != null -> fetchPreview(request, start)
+            state.access == LocationAccess.NONE || !finder.isLocationOn() -> previewFailed(R.string.from_no_location)
+            else -> {
+                showNoPreview()
+                state.previewBusy = true
+                finder.current { fresh ->
+                    if (request != previewRequest) return@current
+                    if (fresh == null) previewFailed(R.string.from_no_location)
+                    else fetchPreview(request, Point(fresh.latitude, fresh.longitude))
+                }
+            }
+        }
+    }
+
+    private fun fetchPreview(request: Int, from: Point) {
+        val pin = state.pin ?: return
+        val to = Point(pin.latitude, pin.longitude)
+        val apiMode = MeetupRoutes.apiMode(state.travelMode, state.meetupExactTwoWheeler)
+        // Rounded to about 11 m, so a fix that wobbles doesn't pay for the same route twice.
+        val key = "${to.lat},${to.lng}|$apiMode|" + String.format(Locale.ROOT, "%.4f,%.4f", from.lat, from.lng)
+        routeCache[key]?.firstOrNull()?.let { return showPreview(from, to, it) }
+        showNoPreview()
+        if (!spendQuota(KEY_ROUTES_QUOTA, 1, DailyQuota.ROUTES_PER_DAY)) return previewFailed(R.string.meetup_routes_limit)
+        state.previewBusy = true
+        search.routes(listOf(from), to, apiMode) { routes, off ->
+            val route = routes?.firstOrNull()
+            if (route != null) routeCache[key] = listOf(route)
+            // The card moved on (another place, start or mode) while this was out.
+            if (request != previewRequest) return@routes
+            if (route == null) {
+                previewFailed(if (off) R.string.from_routes_off else R.string.from_route_failed)
+            } else {
+                showPreview(from, to, route)
+            }
+        }
+    }
+
+    private fun showPreview(from: Point, to: Point, route: PlanRoute) {
+        state.previewBusy = false
+        state.previewProblem = null
+        state.preview = RoutePreview(route.seconds, route.meters)
+        val start = state.routeFrom?.let { MapMark("from", it.point.toLatLng(), it.name) }
+        map.setPreview(MapRoute("preview", route.points.map { it.toLatLng() }, YOUR_ROUTE_COLOR), start)
+        map.showAll((route.points + from + to).map { it.toLatLng() })
+    }
+
+    private fun previewFailed(@StringRes problem: Int) {
+        showNoPreview()
+        state.previewBusy = false
+        state.previewProblem = problem
+    }
+
+    private fun showNoPreview() {
+        state.preview = null
+        map.setPreview(null, null)
+    }
+
+    /** Takes the preview down and goes back to My location. */
+    private fun clearPreview() {
+        handler.removeCallbacks(loadPreviewLater)
+        previewRequest++
+        previewWanted = false
+        state.routeFrom = null
+        state.fromPicking = false
+        state.previewBusy = false
+        state.previewProblem = null
+        showNoPreview()
     }
 
     // --- Saved places and travel mode ------------------------------------------------------
@@ -938,6 +1057,14 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.travelMode = mode
         guide.travelMode = mode
         prefs.edit().putString(KEY_TRAVEL_MODE, mode.key).apply()
+        if (previewWanted) {
+            previewRequest++
+            showNoPreview()
+            state.previewProblem = null
+            state.previewBusy = true
+            handler.removeCallbacks(loadPreviewLater)
+            handler.postDelayed(loadPreviewLater, MODE_SETTLE_MS)
+        }
         if (state.meetupRouteSpot != null) {
             // Wait for the last of a few quick taps, so only the mode they settle on is fetched.
             state.meetupRoutesBusy = true
@@ -947,6 +1074,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     private val loadRoutesLater = Runnable { loadMeetupRoutes() }
+
+    /** A preview was asked for on this card, so a new travel mode asks again. */
+    private var previewWanted = false
+    /** Only the answer to the latest preview request is shown. */
+    private var previewRequest = 0
+    private val loadPreviewLater = Runnable { loadPreview() }
 
     override fun clearRecentPlaces() {
         val before = state.recentPlaces
@@ -1149,6 +1282,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         spotFromMeetup = null
         padMap()
         clearMeetupRoutes()
+        clearPreview()
         publishPlan(force = true)
         // Remembered, so a rebuilt screen goes on following the same person.
         prefs.edit().putString(KEY_LIVE_GOAL, state.liveGoal?.name).putString(KEY_FOLLOWING, following).apply()
@@ -2303,6 +2437,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.meetupExactTwoWheeler = on
         prefs.edit().putBoolean(KEY_EXACT_TWO_WHEELER, on).apply()
         if (state.meetupRouteSpot != null && state.travelMode == TravelMode.TWO_WHEELER) loadMeetupRoutes()
+        if (previewWanted && state.travelMode == TravelMode.TWO_WHEELER) previewRoute()
     }
 
     private fun today(): String = java.time.LocalDate.now().toString()
