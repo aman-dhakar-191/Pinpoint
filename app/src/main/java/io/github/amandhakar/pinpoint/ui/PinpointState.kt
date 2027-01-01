@@ -248,6 +248,17 @@ class PinpointState {
     /** Whether the last navigation ended by arriving, for the picture-in-picture window. */
     var navArrived by mutableStateOf(false)
 
+    // Route preview on the pin card
+    /** Where the preview starts, or null for My location. */
+    var routeFrom by mutableStateOf<RouteStart?>(null)
+    /** The pin card's list of starts is open. */
+    var fromPicking by mutableStateOf(false)
+    /** The search screen is open to pick a start, not a destination. */
+    var searchingFrom by mutableStateOf(false)
+    var preview by mutableStateOf<RoutePreview?>(null)
+    var previewBusy by mutableStateOf(false)
+    var previewProblem by mutableStateOf<Int?>(null)
+
     // Search
     var searching by mutableStateOf(false)
     var searchQuery by mutableStateOf("")
@@ -339,6 +350,12 @@ class PinpointState {
         if (message?.id == id) message = null
     }
 }
+
+/** A start for the route preview other than My location. */
+data class RouteStart(val name: String, val point: Point)
+
+/** The road route's time and length from the chosen start to the pin. */
+data class RoutePreview(val seconds: Long, val meters: Int)
 
 /** A spot picked on the map for a new landmark, and the name to suggest for it. */
 data class LandmarkDraft(val point: Point, val name: String?)

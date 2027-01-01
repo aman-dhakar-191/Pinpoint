@@ -18,6 +18,10 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
 - Shows where you are (blue dot, re-center button), asking for location permission.
 - Search for a place, tap a named place on the map, or long-press anywhere to drop a pin. The pin
   shows the place's name, address and distance; **Start** gives turn-by-turn navigation.
+- **From**: a pin's card has a start for the route preview (My location, a saved or recent place,
+  or a search). **Preview route** draws the road route and shows its time and distance, without
+  live traffic; each new one counts against Meetup's 60 routes a day. Turn-by-turn still guides
+  from where the phone is.
 - Recent destinations show when you open search (kept on the phone only).
 - **Saved places**: Home, Work and places of your own, saved from a pin (**Save**) or by searching
   from **Add home** / **Add work**. They show at the top of search; the arrow starts navigation in

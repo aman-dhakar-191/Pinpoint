@@ -41,6 +41,9 @@ class PinpointMap(private val view: NavigationView) {
     private val wantedLayers = mutableMapOf<String, Pair<List<MapMark>, Float>>()
     private val planLines = mutableMapOf<String, Polyline>()
     private var wantedPlanRoutes: List<MapRoute> = emptyList()
+    private var previewLine: Polyline? = null
+    private var previewStart: Marker? = null
+    private var wantedPreview: Pair<MapRoute?, MapMark?> = null to null
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
     private var padding = IntArray(4)
@@ -82,6 +85,7 @@ class PinpointMap(private val view: NavigationView) {
             wantedLayers.keys.forEach(::applyLayer)
             applyMeetPoint()
             applyPlanRoutes()
+            applyPreview()
         }
     }
 
@@ -119,6 +123,30 @@ class PinpointMap(private val view: NavigationView) {
     fun setPlanRoutes(routes: List<MapRoute>) {
         wantedPlanRoutes = routes
         applyPlanRoutes()
+    }
+
+    /** The pin card's route preview, with a marker at its start when that isn't where you are. */
+    fun setPreview(route: MapRoute?, start: MapMark?) {
+        wantedPreview = route to start
+        applyPreview()
+    }
+
+    private fun applyPreview() {
+        val map = map ?: return
+        val (route, start) = wantedPreview
+        previewLine?.remove()
+        previewLine = route?.takeIf { it.points.size >= 2 }?.let {
+            map.addPolyline(PolylineOptions().addAll(it.points).color(it.color).width(12f))
+        }
+        previewStart?.remove()
+        previewStart = start?.let {
+            map.addMarker(
+                MarkerOptions()
+                    .position(it.position)
+                    .title(it.title)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)),
+            )
+        }
     }
 
     private fun applyPlanRoutes() {

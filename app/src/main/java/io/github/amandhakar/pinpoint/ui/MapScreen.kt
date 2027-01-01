@@ -147,6 +147,17 @@ interface MapActions : PlaceDetailsActions {
     fun goToSaved(saved: SavedPlace)
     fun chooseTravelMode(mode: TravelMode)
 
+    /** Opens the pin card's list of starts for the route preview. */
+    fun openFrom()
+    fun closeFrom()
+
+    /** Previews the route from [start], or from My location when null. */
+    fun chooseFrom(start: RouteStart?)
+
+    /** Searches for a start; the next place picked is previewed from. */
+    fun searchFrom()
+    fun previewRoute()
+
     /** How much of the map the overlay covers at the top and bottom, in pixels. */
     fun overlayInsets(top: Int, bottom: Int)
 
@@ -294,6 +305,7 @@ fun MapOverlay(
         state.landmarkDraft?.let { NameLandmarkDialog(it, actions) }
         if (state.groupOpen) state.live?.let { GroupSheet(it, state, liveActions) }
         LiveDialogs(state, liveActions)
+        if (state.fromPicking && state.pin != null) FromSheet(state, actions)
         if (state.meetupOpen) MeetupSheet(state, meetupActions)
         if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
     }
@@ -624,7 +636,8 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                state.pinDistance?.let {
+                // The straight-line distance is from you, so it steps aside for another start.
+                state.pinDistance?.takeIf { state.routeFrom == null }?.let {
                     Text(
                         distanceText(it),
                         style = MaterialTheme.typography.labelMedium,
@@ -637,6 +650,7 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
                 Icon(Icons.Rounded.Close, contentDescription = stringResource(if (routing) R.string.cancel else R.string.close_pin))
             }
         }
+        FromSection(state, enabled = !routing, actions)
         // Routes to a meetup spot show straight away; photos and details once the sheet is up.
         if (open || state.meetupRouteSpot != null) {
             Column(Modifier.animateContentSize(moveSpring()).heightIn(max = middleMax).verticalScroll(rememberScrollState())) {
@@ -656,8 +670,18 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
             } else {
                 Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.start_navigation))
+                Text(stringResource(if (state.routeFrom == null) R.string.start_navigation else R.string.from_start_here))
             }
+        }
+        // Turn-by-turn follows the phone, whatever start the preview used.
+        state.routeFrom?.takeIf { !routing }?.let {
+            Text(
+                stringResource(R.string.from_start_note, it.name),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = { saving = true }, enabled = !routing, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {

@@ -594,4 +594,16 @@
     <string name="map_link_after_trip">That place will open when this trip ends.</string>
     <string name="driver_close">Close</string>
     <string name="route_cancelled">Route cancelled.</string>
+    <string name="from_label">From</string>
+    <string name="from_my_location">My location</string>
+    <string name="from_preview">Preview route</string>
+    <string name="from_title">Start from</string>
+    <string name="from_search">Search for a start</string>
+    <string name="from_loading">Getting the route…</string>
+    <string name="from_result">%1$s · %2$s by road</string>
+    <string name="from_no_location">Your location isn\'t available. Choose another start.</string>
+    <string name="from_routes_off">Turn on the Routes API for your Maps key to preview routes</string>
+    <string name="from_route_failed">Couldn\'t get the route. Check your connection and try again.</string>
+    <string name="from_start_here">Start from my location</string>
+    <string name="from_start_note">Turn-by-turn guides you from where you are, not from %1$s.</string>
 </resources>
