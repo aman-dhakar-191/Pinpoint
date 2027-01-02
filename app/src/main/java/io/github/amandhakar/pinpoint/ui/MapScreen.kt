@@ -90,6 +90,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
@@ -97,6 +98,7 @@ import io.github.amandhakar.pinpoint.location.LocationAccess
 import io.github.amandhakar.pinpoint.location.formatLatLng
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.live.Point
+import io.github.amandhakar.pinpoint.live.RouteEta
 import io.github.amandhakar.pinpoint.places.DriverLang
 import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.Saved
@@ -105,6 +107,7 @@ import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.places.StopKind
 import io.github.amandhakar.pinpoint.places.StopOption
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** Everything a press on the map screen can ask for. MainActivity does the work. */
 interface MapActions : PlaceDetailsActions {
@@ -113,6 +116,9 @@ interface MapActions : PlaceDetailsActions {
     fun hideLocationCard()
     fun recenter()
     fun startNavigation()
+
+    /** Puts the whole previewed route back in view. */
+    fun fitPreview()
 
     /** The list of places to stop at on the previewed route. */
     fun openStops()
@@ -570,6 +576,46 @@ internal fun InfoCard(
     }
 }
 
+private const val SHEET_SETTLE_MS = 300L
+
+/** The small card's one line: the previewed time and distance, or how far the place is. */
+@Composable
+private fun SmallPinLine(state: PinpointState) {
+    val preview = state.preview
+    val line = when {
+        preview != null -> {
+            val trip = stringResource(
+                R.string.from_result,
+                RouteEta.durationText(preview.seconds),
+                RouteEta.distanceText(preview.meters),
+            )
+            val stops = state.addedStops.size
+            if (stops == 0) trip else trip + " · " + pluralStringResource(R.plurals.stops_count, stops, stops)
+        }
+        state.previewBusy -> stringResource(R.string.from_loading)
+        else -> state.pinDistance?.let { distanceText(it) }
+    } ?: return
+    Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun StartButton(state: PinpointState, routing: Boolean, actions: MapActions) {
+    Button(
+        onClick = { if (routing) actions.cancelRoute() else actions.startNavigation() },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressShrink(),
+    ) {
+        if (routing) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.finding_route) + " · " + stringResource(R.string.cancel))
+        } else {
+            Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (state.routeFrom == null) R.string.start_navigation else R.string.from_start_here))
+        }
+    }
+}
+
 @Composable
 private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: MapActions) {
     val routing = state.phase == NavPhase.ROUTING
@@ -593,8 +639,15 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
     }
     val title = savedHere?.let { savedTitle(it) } ?: state.pinName ?: stringResource(R.string.dropped_pin)
     // A sheet that opens short: the place and its buttons. Drag it up, or tap the handle, for
-    // photos and details, which scroll above the buttons so Start never leaves the screen.
+    // photos and details, which scroll above the buttons so Start never leaves the screen. Drag it
+    // down to leave only the name, the time and Start, with the map in view.
     var open by rememberSaveable(lat, lng) { mutableStateOf(false) }
+    var small by rememberSaveable(lat, lng) { mutableStateOf(false) }
+    // The map has more or less room now, so the previewed route is fitted into it again.
+    LaunchedEffect(small) {
+        delay(SHEET_SETTLE_MS)
+        actions.fitPreview()
+    }
     var dragged by remember { mutableFloatStateOf(0f) }
     val threshold = with(LocalDensity.current) { 32.dp.toPx() }
     val drag = Modifier.draggable(
@@ -602,7 +655,11 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
         Orientation.Vertical,
         onDragStarted = { dragged = 0f },
         onDragStopped = {
-            if (dragged < -threshold) open = true else if (dragged > threshold) open = false
+            if (dragged < -threshold) {
+                if (small) small = false else open = true
+            } else if (dragged > threshold) {
+                if (open) open = false else small = true
+            }
         },
     )
     // Stops take room above Start, so the details give some up.
@@ -611,16 +668,42 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
     val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) openShare else 0.16f).dp
     BottomSheetSurface {
         val toggleLabel = stringResource(if (open) R.string.pin_collapse else R.string.pin_expand)
+        val toggle: () -> Unit = {
+            if (small) {
+                small = false
+            } else {
+                open = !open
+            }
+        }
         Box(
             Modifier
                 .fillMaxWidth()
                 .then(drag)
-                .clickable(onClickLabel = toggleLabel) { open = !open }
+                .clickable(onClickLabel = toggleLabel, onClick = toggle)
                 .semantics { contentDescription = toggleLabel }
-                .height(20.dp),
+                .height(24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.outline, CircleShape))
+        }
+        if (small) {
+            Row(drag.clickable(onClickLabel = toggleLabel, onClick = toggle), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    SmallPinLine(state)
+                }
+                IconButton(onClick = { if (routing) actions.cancelRoute() else actions.clearPin() }) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(if (routing) R.string.cancel else R.string.close_pin))
+                }
+            }
+            StartButton(state, routing, actions)
+            return@BottomSheetSurface
         }
         Row(drag, verticalAlignment = Alignment.Top) {
             val photo = state.pinDetails?.photos?.firstOrNull()?.let { actions.cachedPhoto(it) }
@@ -679,20 +762,7 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
         }
         TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
         StopsSection(state, enabled = !routing, actions)
-        Button(
-            onClick = { if (routing) actions.cancelRoute() else actions.startNavigation() },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressShrink(),
-        ) {
-            if (routing) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.finding_route) + " · " + stringResource(R.string.cancel))
-            } else {
-                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(if (state.routeFrom == null) R.string.start_navigation else R.string.from_start_here))
-            }
-        }
+        StartButton(state, routing, actions)
         // Turn-by-turn follows the phone, whatever start the preview used.
         state.routeFrom?.takeIf { !routing }?.let {
             Text(

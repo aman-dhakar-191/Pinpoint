@@ -1010,10 +1010,18 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val start = state.routeFrom?.let { MapMark("from", it.point.toLatLng(), it.name) }
         val marks = stops.mapIndexed { i, stop -> MapMark("via$i", stop.point.toLatLng(), stop.name) }
         map.setPreview(MapRoute("preview", route.points.map { it.toLatLng() }, YOUR_ROUTE_COLOR), start, marks)
-        map.showAll((route.points + from + to).map { it.toLatLng() })
+        previewShown = (route.points + from + to).map { it.toLatLng() }
+        map.showAll(previewShown)
         state.stopDepartMs = System.currentTimeMillis()
         state.stopsOffered = state.travelMode != TravelMode.WALK && trip.route.steps.isNotEmpty()
         suggestStop()
+    }
+
+    /** What the camera fits for the route preview on show. */
+    private var previewShown = emptyList<LatLng>()
+
+    override fun fitPreview() {
+        if (state.phase == NavPhase.IDLE && state.preview != null) map.showAll(previewShown)
     }
 
     // --- Stops along the previewed route -----------------------------------------------------

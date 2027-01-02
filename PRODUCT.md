@@ -28,6 +28,8 @@ location. It's installed from the private app store
 - Your location as a blue dot, with a re-centre button.
 - **Search** for a place, tap a named place on the map, or long-press anywhere to drop a pin.
   The pin card shows the name, address and distance.
+- Drag the card down to keep only the name, the time and **Start**, with the map in view; drag
+  up or tap the handle to bring it back.
 - **Start** gives turn-by-turn navigation in the chosen **travel mode**: Car, Two-wheeler or
   Walk (cycling is left out because Google doesn't route cycling in India).
 - **Spoken turns** say how far each turn is ("In 130 metres, turn left onto Road No. 2"), again

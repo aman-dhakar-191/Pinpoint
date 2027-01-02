@@ -640,6 +640,10 @@
     <string name="stops_limit">Today\'s limit for stop searches on this phone is used up. It resets tomorrow.</string>
     <string name="stops_failed">Couldn\'t look for stops. Check your connection and try again.</string>
     <string name="stops_from_google">Places and times from Google</string>
+    <plurals name="stops_count">
+        <item quantity="one">%1$d stop</item>
+        <item quantity="other">%1$d stops</item>
+    </plurals>
     <plurals name="stops_added">
         <item quantity="one">Includes %1$d stop, which adds %2$s</item>
         <item quantity="other">Includes %1$d stops, which add %2$s</item>
