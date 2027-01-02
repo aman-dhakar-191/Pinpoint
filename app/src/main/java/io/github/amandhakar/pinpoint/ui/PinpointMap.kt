@@ -166,6 +166,15 @@ class PinpointMap(private val view: NavigationView) {
         }
     }
 
+    /**
+     * The stops ahead and the destination while guiding with stops, with the next one's name
+     * shown ([label], a mark's id).
+     */
+    fun setNavMarks(marks: List<MapMark>, label: String? = null) {
+        setLayer("nav", marks, BitmapDescriptorFactory.HUE_RED)
+        label?.let { layers["nav"]?.get(it)?.showInfoWindow() }
+    }
+
     /** Where people sent an SOS from. */
     fun setSos(marks: List<MapMark>) = setLayer("sos", marks, BitmapDescriptorFactory.HUE_RED)
 

@@ -80,6 +80,25 @@ fun NavControls(state: PinpointState, actions: MapActions, liveActions: LiveActi
                     else stringResource(R.string.stop_skip_away, RouteEta.distanceText(away)),
                 )
             }
+            // The SDK's bar below counts only to the stop, so say what's left to the end.
+            val seconds = state.navTurn?.secondsLeft
+            val meters = state.navTurn?.metersLeft
+            if (seconds != null && meters != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.nav_final_left,
+                            RouteEta.durationText(seconds.toLong()),
+                            RouteEta.distanceText(meters),
+                        ),
+                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+            }
         }
     }
 }

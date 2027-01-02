@@ -55,6 +55,8 @@ location. It's installed from the private app store
 - **Add a stop** lists places for Food, Chai, Fuel, Toilet and (on long drives) Stay. A kind is searched
   only when you pick it. Up to 3 stops; the preview and turn-by-turn go through them in order, and
   **Skip stop** leaves the next one out while navigating.
+  While navigating, each stop has an orange pin, the next one named, the destination keeps its red pin, and
+  the time and distance to the destination show above Google's bar, which counts only to the stop.
 - While navigating, **+ Stop** offers Food, Chai, Fuel, Toilets or Search. A pick is added to the trip,
   which reroutes from where you are and carries on to the destination. It isn't offered while
   following friends.

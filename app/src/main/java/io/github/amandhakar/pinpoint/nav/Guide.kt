@@ -7,6 +7,7 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.android.libraries.navigation.AlternateRoutesStrategy
 import com.google.android.libraries.navigation.NavigationApi
 import com.google.android.libraries.navigation.Navigator
+import com.google.android.libraries.navigation.DisplayOptions
 import com.google.android.libraries.navigation.RoutingOptions
 import com.google.android.libraries.navigation.Waypoint
 import io.github.amandhakar.pinpoint.R
@@ -75,6 +76,13 @@ class Guide(
     val stopsLeft: Int get() = stops.size
     val pendingStops: List<NavStop> get() = stops
 
+    /**
+     * Whether the Navigation SDK's own destination marker is off, so the screen marks the stops and
+     * the destination itself. The SDK marks only where the current leg ends, which made a stop look
+     * like the destination.
+     */
+    val marksOwnStops: Boolean get() = ownMarkers
+
     /** Used for the next route, including a retarget. */
     var travelMode: TravelMode = TravelMode.CAR
         set(value) {
@@ -131,12 +139,13 @@ class Guide(
             val route = if (via.isEmpty()) {
                 navigator.setDestination(waypoints.first(), routingOptions())
             } else {
-                navigator.setDestinations(waypoints, routingOptions())
+                navigator.setDestinations(waypoints, routingOptions(), withoutMarkers())
             }
             route.setOnResultListener { status ->
                 if (request != routeRequest) return@setOnResultListener
                 if (status == Navigator.RouteStatus.OK) {
                     stops = via
+                    ownMarkers = via.isNotEmpty()
                     listener.onRouteFound()
                     notification?.destination = title
                     followTurns(navigator)
@@ -165,6 +174,7 @@ class Guide(
             if (!isGuiding) return@setOnResultListener
             if (status == Navigator.RouteStatus.OK) {
                 stops = emptyList()
+                ownMarkers = false
                 notification?.destination = title
                 if (!navigator.isGuidanceRunning) navigator.startGuidance()
             } else {
@@ -183,10 +193,11 @@ class Guide(
         if (!isGuiding) return
         val request = ++routeRequest
         val waypoints = (via + NavStop(destination, title)).map { waypoint(it.position, it.title) ?: return }
-        navigator.setDestinations(waypoints, routingOptions()).setOnResultListener { status ->
+        navigator.setDestinations(waypoints, routingOptions(), withoutMarkers()).setOnResultListener { status ->
             if (request != routeRequest || !isGuiding) return@setOnResultListener
             if (status == Navigator.RouteStatus.OK) {
                 stops = via
+                ownMarkers = true
                 if (!navigator.isGuidanceRunning) navigator.startGuidance()
                 listener.onStopAdded(added)
             } else {
@@ -233,6 +244,8 @@ class Guide(
         listener.onProblem(R.string.nav_error_route)
         null
     }
+
+    private fun withoutMarkers() = DisplayOptions().hideDestinationMarkers(true)
 
     /** One route only: no "Similar ETA" alternatives on the map. */
     private fun routingOptions() =
@@ -342,6 +355,7 @@ class Guide(
         isGuiding = false
         running = false
         stops = emptyList()
+        ownMarkers = false
     }
 
     private fun finishGuidance(arrived: Boolean) {
@@ -356,6 +370,7 @@ class Guide(
         isGuiding = false
         running = false
         stops = emptyList()
+        ownMarkers = false
         if (wasGuiding || arrived) listener.onGuidanceEnded(arrived)
     }
 
@@ -404,6 +419,8 @@ class Guide(
 
         /** The stops still ahead, kept with [running]. */
         @Volatile var stops: List<NavStop> = emptyList()
+
+        @Volatile var ownMarkers = false
 
         @StringRes
         fun navigatorProblem(errorCode: Int): Int = when (errorCode) {
