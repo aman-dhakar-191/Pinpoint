@@ -450,6 +450,12 @@
     <!-- AI agents (Agent Tools SDK) -->
     <string name="agent_open">AI agents</string>
     <string name="agent_title">AI agents</string>
+    <string name="about_section">This app</string>
+    <string name="about_version">Version</string>
+    <string name="reroute_heading">Reroute log</string>
+    <string name="reroute_none">No reroutes recorded yet.</string>
+    <string name="reroute_note">Saved on this phone when Google reroutes you, with where you were.</string>
+    <string name="reroute_copy">Copy log</string>
     <string name="agent_section_access">Access</string>
     <string name="agent_section_location">Location</string>
     <string name="agent_section_can">What agents can do</string>
