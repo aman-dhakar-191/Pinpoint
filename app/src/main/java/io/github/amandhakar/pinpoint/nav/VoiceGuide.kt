@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -27,6 +28,8 @@ import java.util.Locale
 class VoiceGuide private constructor(private val app: Application) {
     private val main = Handler(Looper.getMainLooper())
     private val announcer = TurnAnnouncer()
+    private val speeds = SpeedTracker()
+    private var retry: Runnable? = null
     private val audio = app.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -62,6 +65,7 @@ class VoiceGuide private constructor(private val app: Application) {
     /** Starts listening for turns, for a new guidance. */
     fun start() {
         announcer.reset()
+        speeds.reset()
         unavailable = false
         if (active) return
         active = true
@@ -78,7 +82,14 @@ class VoiceGuide private constructor(private val app: Application) {
     }
 
     /** A new route (rerouted, or a new destination): announce the next turn afresh. */
-    fun routeChanged() = announcer.reset()
+    fun routeChanged() = forgetStep()
+
+    /** The old route's distances and any line still waiting its turn no longer hold. */
+    private fun forgetStep() {
+        retry?.let(main::removeCallbacks)
+        announcer.reset()
+        speeds.reset()
+    }
 
     private fun onInfo(info: NavInfo?) {
         if (!active) return
@@ -87,7 +98,7 @@ class VoiceGuide private constructor(private val app: Application) {
             return
         }
         if (info.navState == NavState.REROUTING) {
-            announcer.reset()
+            forgetStep()
             return
         }
         if (info.navState != NavState.ENROUTE) return
@@ -98,6 +109,9 @@ class VoiceGuide private constructor(private val app: Application) {
         val next = runCatching { info.remainingSteps?.firstOrNull() }.getOrNull()
         val nextKind = next?.let { TurnKind.ofManeuver(it.maneuver) }
         val nextGap = next?.let { runCatching { it.distanceFromPrevStepMeters }.getOrNull() }
+        // How fast you're really going; standing still, how fast this stretch usually goes.
+        val riding = speeds.add(distance, SystemClock.elapsedRealtime())?.takeIf { it >= MOVING_MPS }
+        val usual = info.timeToCurrentStepSeconds?.takeIf { it > 0 }?.let { distance.toDouble() / it }
         val announcement = announcer.update(
             key = instruction,
             kind = kind,
@@ -105,14 +119,30 @@ class VoiceGuide private constructor(private val app: Application) {
             walking = travelMode == TravelMode.WALK,
             nextKind = nextKind,
             nextGap = nextGap,
+            speed = riding ?: usual,
         ) ?: return
         if (muted) return
         var line = words(announcement, kind, instruction)
         // With the reminders on the way to a turn, early enough to move over. Walkers have no lanes.
-        if (announcement is Announcement.Ahead && travelMode != TravelMode.WALK && announcement.meters <= TurnAnnouncer.LANES_WITHIN_M) {
-            laneWords(step)?.let { line = app.getString(R.string.voice_with_lane, line, it) }
+        if (announcement is Announcement.Ahead && travelMode != TravelMode.WALK) {
+            // Google's lanes when it marks them; else, on the early warning, the turn's side.
+            val lanes = if (announcement.meters <= TurnAnnouncer.LANES_WITHIN_M) laneWords(step) else null
+            val hint = lanes ?: if (announcement.changeLane) sideWords(kind, instruction) else null
+            hint?.let { line = app.getString(R.string.voice_with_lane, line, it) }
         }
-        speak(line)
+        // "Turn left now" can't wait; a reminder can, so as not to talk over Google's alerts.
+        speak(line, canWait = announcement !is Announcement.Now)
+    }
+
+    /** "Keep left" or "Keep right", for a turn off to one side. */
+    private fun sideWords(kind: TurnKind, instruction: String): String? {
+        val words = when (kind) {
+            TurnKind.LEFT, TurnKind.SLIGHT_LEFT, TurnKind.SHARP_LEFT -> app.getString(R.string.voice_keep_left)
+            TurnKind.RIGHT, TurnKind.SLIGHT_RIGHT, TurnKind.SHARP_RIGHT -> app.getString(R.string.voice_keep_right)
+            else -> return null
+        }
+        // A fork's own words may already say it.
+        return words.takeUnless { instruction.contains(it, ignoreCase = true) }
     }
 
     /** "Keep to the left lane", from the lanes Google marks for this turn, or null if it marks none. */
@@ -184,17 +214,29 @@ class VoiceGuide private constructor(private val app: Application) {
 
     private fun lower(text: String) = text.replaceFirstChar { it.lowercase(Locale.getDefault()) }
 
-    private fun speak(text: String) {
+    private fun speak(text: String, canWait: Boolean = false, waits: Int = 0) {
+        retry?.let(main::removeCallbacks)
         val engine = engine()
         if (!ready || engine == null) {
             pending = text // Said once the voice is ready; a newer line replaces it.
+            return
+        }
+        if (canWait && waits < MAX_WAITS && !engine.isSpeaking && otherPromptPlaying()) {
+            retry = Runnable { if (active && !muted) speak(text, canWait, waits + 1) }.also { main.postDelayed(it, WAIT_MS) }
             return
         }
         audio?.requestAudioFocus(focus)
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "turn-${System.nanoTime()}")
     }
 
+    /** Whether other navigation speech is on, such as the Navigation SDK's traffic alert. */
+    private fun otherPromptPlaying(): Boolean =
+        audio?.activePlaybackConfigurations?.any {
+            it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+        } == true
+
     private fun stopSpeaking() {
+        retry?.let(main::removeCallbacks)
         pending = null
         tts?.stop()
         audio?.abandonAudioFocusRequest(focus)
@@ -251,6 +293,10 @@ class VoiceGuide private constructor(private val app: Application) {
 
     companion object {
         private const val TAG = "PinpointVoice"
+        /** Slower than this is standing, not a speed to time warnings by. */
+        private const val MOVING_MPS = 4.0
+        private const val WAIT_MS = 1_500L
+        private const val MAX_WAITS = 2
 
         // Guidance runs in the process, so the voice outlives an activity that Android rebuilds.
         @Volatile private var instance: VoiceGuide? = null

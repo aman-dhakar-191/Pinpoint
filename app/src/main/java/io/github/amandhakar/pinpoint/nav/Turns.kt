@@ -106,8 +106,11 @@ fun laneAdvice(recommended: List<Boolean>): LaneAdvice? {
 
 /** What to say for a step, worked out by [TurnAnnouncer]. */
 sealed class Announcement {
-    /** "In 130 metres, turn left onto Road No. 2". */
-    data class Ahead(val meters: Int, val thenKind: TurnKind?) : Announcement()
+    /**
+     * "In 130 metres, turn left onto Road No. 2". [changeLane] on the early warning, when there's
+     * still time to move to the turn's side of the road.
+     */
+    data class Ahead(val meters: Int, val thenKind: TurnKind?, val changeLane: Boolean = false) : Announcement()
 
     /** "Turn left now", near the turn. */
     data class Now(val thenKind: TurnKind?) : Announcement()
@@ -117,14 +120,49 @@ sealed class Announcement {
 }
 
 /**
- * Decides when to speak a turn, without spamming: once when a new step starts (with the
- * distance), again at about 1 km and 300 m out on long steps (200 m walking), and a short
- * "now" right at the turn. A reminder is skipped when the last one was close to it.
+ * Riding speed in metres a second, from how fast the distance to the turn shrinks. Null until
+ * there are a few seconds to judge from.
+ */
+class SpeedTracker {
+    private val samples = ArrayDeque<Pair<Long, Int>>()
+    private var speed: Double? = null
+
+    fun reset() {
+        samples.clear()
+        speed = null
+    }
+
+    fun add(distance: Int, atMs: Long): Double? {
+        // A new step: its distances don't compare, but the speed so far still holds.
+        if (samples.isNotEmpty() && distance > samples.last().second + TurnAnnouncer.NEW_STEP_JUMP_M) samples.clear()
+        samples.addLast(atMs to distance)
+        while (atMs - samples.first().first > WINDOW_MS) samples.removeFirst()
+        val (since, from) = samples.first()
+        if (atMs - since >= SETTLE_MS) speed = ((from - distance) * 1000.0 / (atMs - since)).coerceAtLeast(0.0)
+        return speed
+    }
+
+    private companion object {
+        const val WINDOW_MS = 10_000L
+        const val SETTLE_MS = 3_000L
+    }
+}
+
+/**
+ * Decides when to speak a turn, without spamming. Driving: an early warning about a minute before
+ * the turn (never under 500 m, and about 1 km when the speed isn't known), one at 2 km too on fast
+ * roads, one at 300 m, and a short "now" right at the turn. Walking: 200 m and "now". Each new step
+ * is said at once when it's already that close, and a reminder is skipped when the last one was
+ * close to it.
  */
 class TurnAnnouncer {
+    /** The reminders on the way to a turn, furthest first. */
+    private enum class Tier { FAR, EARLY, NEAR }
+
     private var stepKey: String? = null
     private var lastDistance = Int.MAX_VALUE
     private var lastSpoken: Int? = null
+    private var said: Tier? = null
     private var saidNow = false
 
     /** Forget the current step, for a new route or the end of guidance. */
@@ -132,13 +170,14 @@ class TurnAnnouncer {
         stepKey = null
         lastDistance = Int.MAX_VALUE
         lastSpoken = null
+        said = null
         saidNow = false
     }
 
     /**
      * Called on each update (about once a second). [key] tells steps apart (the instruction),
      * [distance] is metres to the turn, [nextKind] and [nextGap] are the step after it and how
-     * far that one is after this turn, when known.
+     * far that one is after this turn, when known, and [speed] is in metres a second.
      */
     fun update(
         key: String,
@@ -147,6 +186,7 @@ class TurnAnnouncer {
         walking: Boolean,
         nextKind: TurnKind? = null,
         nextGap: Int? = null,
+        speed: Double? = null,
     ): Announcement? {
         // A new step, or the same words again further on (two steps alike in a row).
         val newStep = key != stepKey || distance > lastDistance + NEW_STEP_JUMP_M
@@ -154,6 +194,7 @@ class TurnAnnouncer {
         if (newStep) {
             stepKey = key
             lastSpoken = null
+            said = null
             saidNow = false
         }
         val now = if (walking) NOW_WALK_M else NOW_DRIVE_M
@@ -173,30 +214,57 @@ class TurnAnnouncer {
             if (last != null && last <= now * 2) return null
             return Announcement.Now(then)
         }
-        val reminders = if (walking) WALK_REMINDERS_M else DRIVE_REMINDERS_M
+        val reminders = reminders(walking, speed)
+        // The closest reminder we're within.
+        val within = reminders.lastOrNull { distance <= it.second }
         if (newStep) {
             // Far away: wait for the first reminder rather than reading out a long distance.
-            if (distance > reminders.first() * FIRST_SPEAK_FACTOR) return null
+            val (first, firstAt) = reminders.first()
+            if (distance > firstAt * FIRST_SPEAK_FACTOR) return null
+            val tier = within?.first ?: first
+            said = tier
             lastSpoken = distance
-            return Announcement.Ahead(distance, then)
+            return Announcement.Ahead(distance, then, changeLane = !walking && tier == Tier.EARLY)
         }
-        // The closest reminder we're within. Each says the distance once, unless the last words
-        // were already near it.
-        val at = reminders.lastOrNull { distance <= it } ?: return null
+        val (tier, at) = within ?: return null
+        if (said?.let { tier <= it } == true) return null
+        said = tier
+        // Each says the distance once, unless the last words were already near it. The early
+        // warning carries the side to move to, so it gives way less easily.
+        val gap = if (tier == Tier.EARLY) EARLY_GAP_FACTOR else GAP_FACTOR
         val last = lastSpoken
-        if (last != null && last <= at * GAP_FACTOR) return null
+        if (last != null && last <= at * gap) return null
         lastSpoken = distance
-        return Announcement.Ahead(distance, then)
+        return Announcement.Ahead(distance, then, changeLane = !walking && tier == Tier.EARLY)
+    }
+
+    private fun reminders(walking: Boolean, speed: Double?): List<Pair<Tier, Int>> {
+        if (walking) return listOf(Tier.NEAR to WALK_REMINDER_M)
+        val early = speed?.let { (it * EARLY_SECONDS).roundToInt().coerceIn(EARLY_MIN_M, EARLY_MAX_M) } ?: EARLY_DEFAULT_M
+        // The 2 km one only when it comes clearly before the early warning.
+        val far = speed != null && speed >= FAST_MPS && early * GAP_FACTOR <= FAR_M
+        return listOfNotNull((Tier.FAR to FAR_M).takeIf { far }, Tier.EARLY to early, Tier.NEAR to NEAR_M)
     }
 
     companion object {
         /** Lanes are only worth mentioning within this of the turn. */
-        const val LANES_WITHIN_M = 1500
+        const val LANES_WITHIN_M = 2500
 
         const val NOW_DRIVE_M = 60
         const val NOW_WALK_M = 20
-        val DRIVE_REMINDERS_M = listOf(1000, 300)
-        val WALK_REMINDERS_M = listOf(200)
+        const val NEAR_M = 300
+        const val WALK_REMINDER_M = 200
+
+        /** The early warning comes this long before the turn, within these distances. */
+        const val EARLY_SECONDS = 60
+        const val EARLY_MIN_M = 500
+        const val EARLY_MAX_M = 2500
+        const val EARLY_DEFAULT_M = 1000
+
+        const val FAR_M = 2000
+        /** About 70 km/h. */
+        const val FAST_MPS = 20.0
+
         const val THEN_DRIVE_M = 100
         const val THEN_WALK_M = 30
 
@@ -205,6 +273,7 @@ class TurnAnnouncer {
 
         /** A reminder at distance d is skipped if the last one was under d × this. */
         const val GAP_FACTOR = 1.5
+        const val EARLY_GAP_FACTOR = 1.2
 
         const val NEW_STEP_JUMP_M = 80
     }
