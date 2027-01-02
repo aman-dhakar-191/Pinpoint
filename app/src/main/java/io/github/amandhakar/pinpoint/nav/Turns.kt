@@ -80,6 +80,30 @@ fun spokenDistance(meters: Int): SpokenDistance {
     return SpokenDistance(null, km.coerceAtLeast(1.0))
 }
 
+enum class LaneSide { LEFT, RIGHT, MIDDLE }
+
+/** The [lanes] to be in for the coming turn, and where they are on the road. */
+data class LaneAdvice(val side: LaneSide, val lanes: Int)
+
+/**
+ * Which lanes to keep to, given for each lane from left to right whether Google recommends it.
+ * Null when there's nothing to say: no lanes known, none or all of them recommended, or
+ * recommended ones apart from each other, which a few words can't describe.
+ */
+fun laneAdvice(recommended: List<Boolean>): LaneAdvice? {
+    val count = recommended.count { it }
+    if (count == 0 || count == recommended.size) return null
+    val first = recommended.indexOf(true)
+    val last = recommended.lastIndexOf(true)
+    if (last - first + 1 != count) return null
+    val side = when {
+        first == 0 -> LaneSide.LEFT
+        last == recommended.lastIndex -> LaneSide.RIGHT
+        else -> LaneSide.MIDDLE
+    }
+    return LaneAdvice(side, count)
+}
+
 /** What to say for a step, worked out by [TurnAnnouncer]. */
 sealed class Announcement {
     /** "In 130 metres, turn left onto Road No. 2". */
@@ -166,6 +190,9 @@ class TurnAnnouncer {
     }
 
     companion object {
+        /** Lanes are only worth mentioning within this of the turn. */
+        const val LANES_WITHIN_M = 1500
+
         const val NOW_DRIVE_M = 60
         const val NOW_WALK_M = 20
         val DRIVE_REMINDERS_M = listOf(1000, 300)

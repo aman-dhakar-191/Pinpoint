@@ -7,6 +7,21 @@ import org.junit.Test
 
 class TurnsTest {
     @Test
+    fun laneAdviceSaysWhichSideToKeepTo() {
+        assertEquals(LaneAdvice(LaneSide.LEFT, 1), laneAdvice(listOf(true, false)))
+        assertEquals(LaneAdvice(LaneSide.RIGHT, 2), laneAdvice(listOf(false, true, true)))
+        assertEquals(LaneAdvice(LaneSide.MIDDLE, 1), laneAdvice(listOf(false, true, false)))
+    }
+
+    @Test
+    fun noLaneAdviceWhenItWouldBeAGuess() {
+        assertNull(laneAdvice(emptyList()))
+        assertNull(laneAdvice(listOf(false, false)))
+        assertNull(laneAdvice(listOf(true, true)))
+        assertNull(laneAdvice(listOf(true, false, true)))
+    }
+
+    @Test
     fun roundsDistancesForSpeech() {
         assertEquals(SpokenDistance(130, null), spokenDistance(128))
         assertEquals(SpokenDistance(10, null), spokenDistance(3))

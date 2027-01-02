@@ -29,7 +29,7 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
 - **Travel mode**: Car, Two-wheeler or Walk, picked on the pin card before **Start** and
   remembered. Cycling is left out because Google doesn't offer cycling routes in India.
 - **Spoken turns** with the distance ("In 130 metres, turn left onto Road No. 2", then "Turn left
-  now"), in the phone's language. The **mute** button on the navigation screen turns the voice off
+  now"), in the phone's language, with the lane to keep to where Google knows it. The **mute** button on the navigation screen turns the voice off
   for this and later trips, and shows **Muted** while it's off.
 - **Mini window**: going home or to another app while navigating shrinks Pinpoint to a
   picture-in-picture window with the next turn, its distance and the time left.

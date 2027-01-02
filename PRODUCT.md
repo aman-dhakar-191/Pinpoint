@@ -34,6 +34,8 @@ location. It's installed from the private app store
   Walk (cycling is left out because Google doesn't route cycling in India).
 - **Spoken turns** say how far each turn is ("In 130 metres, turn left onto Road No. 2"), again
   at about 1 km and 300 m on long stretches (200 m walking), and "Turn left now" at the turn.
+  Where Google knows which lanes lead to the turn, the reminders within 1.5 km add them ("Keep to
+  the left lane"); where it doesn't, nothing is guessed.
   Google's voice keeps only its traffic and new-route alerts. A **mute** button on the navigation
   screen silences both, shows **Muted** in red, and is remembered for later trips.
 - **Mini window**: leaving Pinpoint while navigating shrinks it to a picture-in-picture window

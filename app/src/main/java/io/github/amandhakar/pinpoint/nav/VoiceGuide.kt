@@ -11,6 +11,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.google.android.libraries.mapsplatform.turnbyturn.model.NavInfo
 import com.google.android.libraries.mapsplatform.turnbyturn.model.NavState
+import com.google.android.libraries.mapsplatform.turnbyturn.model.StepInfo
 import io.github.amandhakar.pinpoint.R
 import java.util.Locale
 
@@ -106,7 +107,26 @@ class VoiceGuide private constructor(private val app: Application) {
             nextGap = nextGap,
         ) ?: return
         if (muted) return
-        speak(words(announcement, kind, instruction))
+        var line = words(announcement, kind, instruction)
+        // With the reminders on the way to a turn, early enough to move over. Walkers have no lanes.
+        if (announcement is Announcement.Ahead && travelMode != TravelMode.WALK && announcement.meters <= TurnAnnouncer.LANES_WITHIN_M) {
+            laneWords(step)?.let { line = app.getString(R.string.voice_with_lane, line, it) }
+        }
+        speak(line)
+    }
+
+    /** "Keep to the left lane", from the lanes Google marks for this turn, or null if it marks none. */
+    private fun laneWords(step: StepInfo): String? {
+        // The lane data is a preview feature of the Navigation SDK: never let it stop the turn being said.
+        val recommended = runCatching {
+            step.lanes?.map { lane -> lane.laneDirections().any { it.isRecommended == true } }
+        }.getOrNull() ?: return null
+        val advice = laneAdvice(recommended) ?: return null
+        return when (advice.side) {
+            LaneSide.LEFT -> app.resources.getQuantityString(R.plurals.voice_lanes_left, advice.lanes, advice.lanes)
+            LaneSide.RIGHT -> app.resources.getQuantityString(R.plurals.voice_lanes_right, advice.lanes, advice.lanes)
+            LaneSide.MIDDLE -> app.resources.getQuantityString(R.plurals.voice_lanes_middle, advice.lanes, advice.lanes)
+        }
     }
 
     private fun words(announcement: Announcement, kind: TurnKind, instruction: String): String = when (announcement) {
