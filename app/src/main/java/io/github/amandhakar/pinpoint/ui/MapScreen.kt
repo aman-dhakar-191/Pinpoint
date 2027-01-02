@@ -605,7 +605,10 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
             if (dragged < -threshold) open = true else if (dragged > threshold) open = false
         },
     )
-    val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) 0.36f else 0.16f).dp
+    // Stops take room above Start, so the details give some up.
+    val stopsShown = state.stopCard != null || state.addedStops.isNotEmpty()
+    val openShare = if (stopsShown) 0.2f else 0.36f
+    val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) openShare else 0.16f).dp
     BottomSheetSurface {
         val toggleLabel = stringResource(if (open) R.string.pin_collapse else R.string.pin_expand)
         Box(
