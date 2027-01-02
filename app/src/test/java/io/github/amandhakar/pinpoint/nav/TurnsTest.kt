@@ -7,6 +7,21 @@ import org.junit.Test
 
 class TurnsTest {
     @Test
+    fun laneAdviceSaysWhichSideToKeepTo() {
+        assertEquals(LaneAdvice(LaneSide.LEFT, 1), laneAdvice(listOf(true, false)))
+        assertEquals(LaneAdvice(LaneSide.RIGHT, 2), laneAdvice(listOf(false, true, true)))
+        assertEquals(LaneAdvice(LaneSide.MIDDLE, 1), laneAdvice(listOf(false, true, false)))
+    }
+
+    @Test
+    fun noLaneAdviceWhenItWouldBeAGuess() {
+        assertNull(laneAdvice(emptyList()))
+        assertNull(laneAdvice(listOf(false, false)))
+        assertNull(laneAdvice(listOf(true, true)))
+        assertNull(laneAdvice(listOf(true, false, true)))
+    }
+
+    @Test
     fun roundsDistancesForSpeech() {
         assertEquals(SpokenDistance(130, null), spokenDistance(128))
         assertEquals(SpokenDistance(10, null), spokenDistance(3))
@@ -46,7 +61,7 @@ class TurnsTest {
         val key = "Turn right onto NH 65"
         assertNull(a.update(key, TurnKind.RIGHT, 5_000, walking = false))
         assertNull(a.update(key, TurnKind.RIGHT, 1_200, walking = false))
-        assertEquals(Announcement.Ahead(990, null), a.update(key, TurnKind.RIGHT, 990, walking = false))
+        assertEquals(Announcement.Ahead(990, null, true), a.update(key, TurnKind.RIGHT, 990, walking = false))
         assertNull(a.update(key, TurnKind.RIGHT, 600, walking = false))
         assertEquals(Announcement.Ahead(295, null), a.update(key, TurnKind.RIGHT, 295, walking = false))
         assertNull(a.update(key, TurnKind.RIGHT, 200, walking = false))
@@ -54,10 +69,50 @@ class TurnsTest {
     }
 
     @Test
+    fun theEarlyWarningComesAMinuteBeforeAtYourSpeed() {
+        val a = TurnAnnouncer()
+        val key = "Turn left"
+        // 80 km/h: one at 2 km, then the early one about 1.3 km out.
+        assertNull(a.update(key, TurnKind.LEFT, 5_000, walking = false, speed = 22.0))
+        assertEquals(Announcement.Ahead(1990, null), a.update(key, TurnKind.LEFT, 1990, walking = false, speed = 22.0))
+        assertEquals(Announcement.Ahead(1310, null, true), a.update(key, TurnKind.LEFT, 1310, walking = false, speed = 22.0))
+        // Speeding up doesn't say it again.
+        assertNull(a.update(key, TurnKind.LEFT, 1200, walking = false, speed = 30.0))
+        assertEquals(Announcement.Ahead(295, null), a.update(key, TurnKind.LEFT, 295, walking = false, speed = 22.0))
+    }
+
+    @Test
+    fun atHighSpeedTheEarlyWarningReplacesTheTwoKilometreOne() {
+        val a = TurnAnnouncer()
+        assertNull(a.update("Exit", TurnKind.SLIGHT_LEFT, 5_000, walking = false, speed = 30.0))
+        assertNull(a.update("Exit", TurnKind.SLIGHT_LEFT, 2_000, walking = false, speed = 30.0))
+        assertEquals(Announcement.Ahead(1790, null, true), a.update("Exit", TurnKind.SLIGHT_LEFT, 1790, walking = false, speed = 30.0))
+    }
+
+    @Test
+    fun slowTrafficStillWarnsFromHalfAKilometre() {
+        val a = TurnAnnouncer()
+        assertNull(a.update("Turn right", TurnKind.RIGHT, 2_000, walking = false, speed = 5.0))
+        assertNull(a.update("Turn right", TurnKind.RIGHT, 600, walking = false, speed = 5.0))
+        assertEquals(Announcement.Ahead(495, null, true), a.update("Turn right", TurnKind.RIGHT, 495, walking = false, speed = 5.0))
+        assertEquals(Announcement.Ahead(295, null), a.update("Turn right", TurnKind.RIGHT, 295, walking = false, speed = 5.0))
+    }
+
+    @Test
+    fun speedComesFromHowFastTheDistanceShrinks() {
+        val speeds = SpeedTracker()
+        assertNull(speeds.add(1000, 0))
+        assertNull(speeds.add(980, 1_000))
+        assertEquals(20.0, speeds.add(900, 5_000)!!, 0.01)
+        // The next step starts further off; the speed holds until there's more to go on.
+        assertEquals(20.0, speeds.add(3000, 6_000)!!, 0.01)
+    }
+
+    @Test
     fun noRepeatWhenStartingNearAReminder() {
         val a = TurnAnnouncer()
         val key = "Turn left"
-        assertEquals(Announcement.Ahead(400, null), a.update(key, TurnKind.LEFT, 400, walking = false))
+        assertEquals(Announcement.Ahead(400, null, true), a.update(key, TurnKind.LEFT, 400, walking = false))
         assertNull(a.update(key, TurnKind.LEFT, 290, walking = false))
         assertTrue(a.update(key, TurnKind.LEFT, 40, walking = false) is Announcement.Now)
     }

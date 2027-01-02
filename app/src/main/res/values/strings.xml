@@ -214,6 +214,21 @@
     <string name="voice_destination_left">your destination is on the left</string>
     <string name="voice_destination_right">your destination is on the right</string>
     <string name="voice_with_then">%1$s, then %2$s</string>
+    <string name="voice_with_lane">%1$s. %2$s</string>
+    <string name="voice_keep_left">Keep left</string>
+    <string name="voice_keep_right">Keep right</string>
+    <plurals name="voice_lanes_left">
+        <item quantity="one">Keep to the left lane</item>
+        <item quantity="other">Keep to the left %1$d lanes</item>
+    </plurals>
+    <plurals name="voice_lanes_right">
+        <item quantity="one">Keep to the right lane</item>
+        <item quantity="other">Keep to the right %1$d lanes</item>
+    </plurals>
+    <plurals name="voice_lanes_middle">
+        <item quantity="one">Use the middle lane</item>
+        <item quantity="other">Use the middle %1$d lanes</item>
+    </plurals>
     <string name="voice_then_left">turn left</string>
     <string name="voice_then_right">turn right</string>
     <string name="voice_then_slight_left">keep left</string>
