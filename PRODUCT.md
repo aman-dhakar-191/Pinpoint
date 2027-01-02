@@ -60,6 +60,9 @@ location. It's installed from the private app store
 - **Reroute log:** each time Google reroutes because it thinks you've left the route, the phone saves
   the place and the GPS accuracy, speed and heading. It stays on the phone; the settings screen shows
   the app version and the log, with **Copy log**.
+- Picking a stop first **shows it on the map** with the route unchanged, and what it adds; it joins the
+  trip only on **Add to route**, and **Cancel** goes back to the list. With a stop ahead, the road past it
+  is drawn again in a lighter blue, and the spoken arrival says "your stop".
 - While navigating, **+ Stop** offers Food, Chai, Fuel, Toilets or Search. A pick is added to the trip,
   which reroutes from where you are and carries on to the destination. It isn't offered while
   following friends.

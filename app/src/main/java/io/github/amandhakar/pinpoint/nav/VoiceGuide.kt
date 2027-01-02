@@ -57,6 +57,9 @@ class VoiceGuide private constructor(private val app: Application) {
     /** Used for the distances: walking turns are announced closer. */
     @Volatile var travelMode: TravelMode = TravelMode.CAR
 
+    /** Whether the next arrival is at a stop on the way, not the destination. */
+    @Volatile var towardsStop: () -> Boolean = { false }
+
     /** Called if the phone has no voice, so the Navigation SDK's own voice can take over. */
     var onUnavailable: (() -> Unit)? = null
 
@@ -169,13 +172,16 @@ class VoiceGuide private constructor(private val app: Application) {
         is Announcement.Now -> withThen(nowWords(kind, instruction), announcement.thenKind)
     }
 
-    private fun destinationWords(kind: TurnKind): String = app.getString(
-        when (kind) {
-            TurnKind.DESTINATION_LEFT -> R.string.voice_destination_left
-            TurnKind.DESTINATION_RIGHT -> R.string.voice_destination_right
-            else -> R.string.voice_destination_ahead
-        },
-    )
+    private fun destinationWords(kind: TurnKind): String {
+        val stop = towardsStop()
+        return app.getString(
+            when (kind) {
+                TurnKind.DESTINATION_LEFT -> if (stop) R.string.voice_stop_left else R.string.voice_destination_left
+                TurnKind.DESTINATION_RIGHT -> if (stop) R.string.voice_stop_right else R.string.voice_destination_right
+                else -> if (stop) R.string.voice_stop_ahead else R.string.voice_destination_ahead
+            },
+        )
+    }
 
     private fun nowWords(kind: TurnKind, instruction: String): String = when (kind) {
         TurnKind.LEFT -> app.getString(R.string.voice_now_left)

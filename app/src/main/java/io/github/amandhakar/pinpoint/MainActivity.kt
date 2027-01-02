@@ -132,6 +132,7 @@ import io.github.amandhakar.pinpoint.ui.MapOverlay
 import io.github.amandhakar.pinpoint.ui.NavAddStop
 import io.github.amandhakar.pinpoint.ui.NavControls
 import io.github.amandhakar.pinpoint.ui.NavStopUi
+import io.github.amandhakar.pinpoint.ui.StopPreviewUi
 import io.github.amandhakar.pinpoint.ui.END_UNDO_MS
 import io.github.amandhakar.pinpoint.ui.NavPhase
 import io.github.amandhakar.pinpoint.ui.PinpointMap
@@ -1110,7 +1111,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.stopSheet = null
     }
 
-    override fun addStop(stop: StopOption) {
+    private fun addStop(stop: StopOption) {
         closeStops()
         if (state.addedStops.size >= MAX_STOPS || state.addedStops.any { it.point == stop.point }) return
         state.addedStops = (state.addedStops + stop).sortedBy { it.toSeconds }
@@ -1137,10 +1138,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun openNavStop() {
         if (state.phase != NavPhase.GUIDING || !state.canAddStop) return
+        dropStopPreview()
         state.navStop = NavStopUi()
     }
 
     override fun closeNavStop() {
+        dropStopPreview()
         navStopRequest++
         handler.removeCallbacks(runNavSearch)
         aheadSeconds = emptyMap()
@@ -1265,20 +1268,121 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 state.navStop = sheet.copy(busy = false, problem = R.string.search_failed)
             } else {
                 // Searched for by name, so it's where they want to go next.
-                addNavStop(StopOption(found.name, found.address, point, found.placeId, null, 0, toSeconds = 0, extraSeconds = 0))
+                previewStop(StopOption(found.name, found.address, point, found.placeId, null, 0, toSeconds = 0, extraSeconds = 0))
             }
         }
     }
 
-    override fun addNavStop(stop: StopOption) {
+    private fun addNavStop(stop: StopOption) {
         val destination = heading ?: return closeNavStop()
         val ahead = guide.pendingStops
         if (state.phase != NavPhase.GUIDING || ahead.size >= MAX_STOPS) return closeNavStop()
-        // Before the first stop that lies further down the road.
-        val later = ahead.indexOfFirst { (aheadSeconds[it.position] ?: Long.MAX_VALUE) > stop.toSeconds }
-        val stops = ahead.toMutableList().apply { add(if (later < 0) size else later, NavStop(stop.point.toLatLng(), stop.name)) }
+        val stops = withStop(ahead, stop)
         closeNavStop()
         guide.changeStops(destination.second.toLatLng(), destination.first, stops, added = stop.name)
+    }
+
+    /** [ahead] with [stop] before the first one that lies further down the road. */
+    private fun withStop(ahead: List<NavStop>, stop: StopOption): List<NavStop> {
+        val later = ahead.indexOfFirst { (aheadSeconds[it.position] ?: Long.MAX_VALUE) > stop.toSeconds }
+        return ahead.toMutableList().apply { add(if (later < 0) size else later, NavStop(stop.point.toLatLng(), stop.name)) }
+    }
+
+    // --- Showing a stop before adding it --------------------------------------------------------
+
+    private var stopPreviewRequest = 0
+    /** The list the shown stop was picked from, to go back to on Cancel. */
+    private var returnNavStop: NavStopUi? = null
+    private var returnStopSheet: StopSheetUi? = null
+
+    override fun previewStop(stop: StopOption) {
+        val navigating = state.phase == NavPhase.GUIDING
+        val request = ++stopPreviewRequest
+        // The lists are only put away, not closed: Cancel brings them back, and what was learned
+        // about the road ahead still places the new stop among the others.
+        returnNavStop = state.navStop?.copy(busy = false)
+        returnStopSheet = state.stopSheet
+        state.navStop = null
+        state.stopSheet = null
+        state.stopPreview = StopPreviewUi(stop)
+        val at = stop.point.toLatLng()
+        map.setCandidate(MapMark("candidate ${at.latitude},${at.longitude}", at, stop.name))
+        val me = myPoint()
+        if (navigating) {
+            map.showAbove(listOfNotNull(me?.toLatLng(), at))
+        } else {
+            // Once the smaller card has made its room.
+            handler.postDelayed({
+                if (request == stopPreviewRequest) map.showAll(previewShown + at)
+            }, CARD_SETTLE_MS)
+        }
+        workOutDetour(request, stop, me)
+    }
+
+    /** What going through [stop] adds, from one route request (two after a search by name). */
+    private fun workOutDetour(request: Int, stop: StopOption, me: Point?) {
+        fun show(seconds: Long?, meters: Int?) {
+            if (request != stopPreviewRequest) return
+            state.stopPreview = state.stopPreview?.copy(busy = false, extraSeconds = seconds?.coerceAtLeast(0), extraMeters = meters?.coerceAtLeast(0))
+        }
+        if (state.phase == NavPhase.GUIDING) {
+            val to = heading?.second
+            if (to == null || me == null) return show(null, null)
+            val apiMode = MeetupRoutes.apiMode(state.travelMode, state.meetupExactTwoWheeler)
+            val ahead = guide.pendingStops
+            fun ask(stops: List<NavStop>, onRoute: (PlanRoute?) -> Unit) {
+                val via = stops.map { Point(it.position.latitude, it.position.longitude) }
+                val key = String.format(Locale.ROOT, "ride|%.3f,%.3f|%.5f,%.5f|%s", me.lat, me.lng, to.lat, to.lng, apiMode) +
+                    via.joinToString("") { "|${it.lat},${it.lng}" }
+                rideRoute(key, me, to, apiMode, via) { route, _ -> onRoute(route) }
+            }
+            ask(ahead) { without ->
+                if (without == null || request != stopPreviewRequest) return@ask show(null, null)
+                ask(withStop(ahead, stop)) { with ->
+                    show(with?.let { it.seconds - without.seconds }, with?.let { it.meters - without.meters })
+                }
+            }
+        } else {
+            val trip = directTrip
+            val now = state.preview
+            val pin = state.pin
+            if (trip == null || now == null || pin == null) return show(null, null)
+            val via = (state.addedStops + stop).sortedBy { it.toSeconds }.map { it.point }
+            val key = "${trip.key}|show|" + via.joinToString(";") { "${it.lat},${it.lng}" }
+            rideRoute(key, trip.from, Point(pin.latitude, pin.longitude), trip.apiMode, via) { route, _ ->
+                show(route?.let { it.seconds - now.seconds }, route?.let { it.meters - now.meters })
+            }
+        }
+    }
+
+    override fun confirmStop() {
+        val stop = state.stopPreview?.option ?: return
+        val navigating = state.phase == NavPhase.GUIDING
+        dropStopPreview()
+        if (navigating) addNavStop(stop) else addStop(stop)
+    }
+
+    override fun cancelStopPreview() {
+        val nav = returnNavStop
+        val sheet = returnStopSheet
+        dropStopPreview()
+        if (state.phase == NavPhase.GUIDING) {
+            state.navStop = nav
+        } else {
+            state.stopSheet = sheet
+            handler.postDelayed(::fitPreview, CARD_SETTLE_MS)
+        }
+    }
+
+    /** Takes the shown stop off the map and, while navigating, goes back to following you. */
+    private fun dropStopPreview() {
+        if (state.stopPreview == null) return
+        stopPreviewRequest++
+        state.stopPreview = null
+        returnNavStop = null
+        returnStopSheet = null
+        map.setCandidate(null)
+        if (state.phase == NavPhase.GUIDING) map.follow()
     }
 
     private fun previewFailed(@StringRes problem: Int) {
@@ -1298,6 +1402,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     /** Takes the preview down and goes back to My location. */
     private fun clearPreview() {
+        dropStopPreview()
         handler.removeCallbacks(loadPreviewLater)
         previewRequest++
         previewWanted = false
@@ -1601,13 +1706,17 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onRouteFound() = Unit
 
-    override fun onRouteChanged() = publishPlan()
+    override fun onRouteChanged() {
+        drawOnward()
+        publishPlan()
+    }
 
     /**
      * Marks each stop still ahead in orange, as on the preview, and the destination in red. With
      * no stops the Navigation SDK's own destination marker does.
      */
     private fun markStops() {
+        drawOnward()
         if (!guide.marksOwnStops) {
             map.setNavMarks(emptyList())
             return
@@ -1623,6 +1732,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val end = heading?.let { MapMark("destination", it.second.toLatLng(), it.first) }
         map.setNavMarks(stops + listOfNotNull(end), label = stops.firstOrNull()?.id)
     }
+
+    private fun drawOnward() = map.setOnward(guide.onwardPoints())
 
     override fun onStopAdded(title: String) {
         markStops()
@@ -1643,6 +1754,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.arrived = false
         state.navStops = guide.stopsLeft
         state.canAddStop = state.liveGoal == null && heading != null
+        state.navDestination = heading?.first
         closeNavStop()
         spotFromMeetup = null
         padMap()
@@ -1684,6 +1796,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.navStops = 0
         state.canAddStop = false
         map.setNavMarks(emptyList())
+        map.setOnward(emptyList())
+        state.navDestination = null
         closeNavStop()
         padMap()
         publishPlan(force = true)
@@ -3104,6 +3218,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val MY_LOCATION_ZOOM = 16f
         /** Your own route to a meetup spot: Google's blue, like your dot. */
         val YOUR_ROUTE_COLOR = 0xFF1A73E8.toInt()
+        /** Long enough for a card that just changed size to set the map's room. */
+        const val CARD_SETTLE_MS = 350L
         const val SEARCH_DELAY_MS = 350L
 
         /** Closer than this to the friend you follow, or the middle, counts as having met. */

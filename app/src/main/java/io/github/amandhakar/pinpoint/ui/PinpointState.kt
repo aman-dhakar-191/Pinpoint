@@ -281,6 +281,9 @@ class PinpointState {
     var canAddStop by mutableStateOf(false)
     /** The "+ Stop" sheet, while it's open. */
     var navStop by mutableStateOf<NavStopUi?>(null)
+    var stopPreview by mutableStateOf<StopPreviewUi?>(null)
+    /** The destination's name while navigating. */
+    var navDestination by mutableStateOf<String?>(null)
 
     // Search
     var searching by mutableStateOf(false)
@@ -384,6 +387,15 @@ data class NavStopUi(
     val places: List<Place> = emptyList(),
     @StringRes val problem: Int? = null,
     val pumpsForToilets: Boolean = false,
+)
+
+/** A stop shown on the map, waiting for "Add to route". */
+data class StopPreviewUi(
+    val option: StopOption,
+    /** What going through it adds to the trip, once worked out. */
+    val extraSeconds: Long? = null,
+    val extraMeters: Int? = null,
+    val busy: Boolean = true,
 )
 
 /** A start for the route preview other than My location. */

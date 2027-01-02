@@ -43,6 +43,8 @@ class PinpointMap(private val view: NavigationView) {
     private var wantedPlanRoutes: List<MapRoute> = emptyList()
     private var previewLine: Polyline? = null
     private var previewStart: Marker? = null
+    private var onwardLine: Polyline? = null
+    private var wantedOnward: List<LatLng> = emptyList()
     private var wantedPreview: Pair<MapRoute?, MapMark?> = null to null
     private var meetPoint: Marker? = null
     private var wantedMeetPoint: LatLng? = null
@@ -86,6 +88,7 @@ class PinpointMap(private val view: NavigationView) {
             applyMeetPoint()
             applyPlanRoutes()
             applyPreview()
+            applyOnward()
         }
     }
 
@@ -173,6 +176,59 @@ class PinpointMap(private val view: NavigationView) {
     fun setNavMarks(marks: List<MapMark>, label: String? = null) {
         setLayer("nav", marks, BitmapDescriptorFactory.HUE_RED)
         label?.let { layers["nav"]?.get(it)?.showInfoWindow() }
+    }
+
+    /** A stop being shown before it's added, with its name. */
+    fun setCandidate(mark: MapMark?) {
+        setLayer("candidate", listOfNotNull(mark), BitmapDescriptorFactory.HUE_VIOLET)
+        mark?.let { layers["candidate"]?.get(it.id)?.showInfoWindow() }
+    }
+
+    /**
+     * The road past the next stop. The Navigation SDK draws it so faintly that it looks removed,
+     * so it's drawn again over the top.
+     */
+    fun setOnward(points: List<LatLng>) {
+        wantedOnward = points
+        applyOnward()
+    }
+
+    private fun applyOnward() {
+        val map = map ?: return
+        onwardLine?.remove()
+        onwardLine = wantedOnward.takeIf { it.size >= 2 }?.let {
+            map.addPolyline(PolylineOptions().addAll(it).color(ONWARD_COLOR).width(14f).zIndex(1f))
+        }
+    }
+
+    /**
+     * While guiding: fits [positions] with room below them for a card. The camera turns north-up
+     * and stops following until [follow].
+     */
+    fun showAbove(positions: List<LatLng>) {
+        if (positions.isEmpty()) return
+        val south = positions.minOf { it.latitude }
+        val north = positions.maxOf { it.latitude }
+        val span = maxOf(
+            north - south,
+            positions.maxOf { it.longitude } - positions.minOf { it.longitude },
+            MIN_SPAN,
+        )
+        showAll(
+            positions +
+                LatLng(south - span * ROOM_BELOW, positions.first().longitude) +
+                LatLng(north + span * ROOM_ABOVE, positions.first().longitude),
+        )
+    }
+
+    /** Back to following the phone while guiding. */
+    @SuppressLint("MissingPermission")
+    fun follow() {
+        try {
+            map?.followMyLocation(GoogleMap.CameraPerspective.TILTED)
+        } catch (e: SecurityException) {
+            // Permission revoked mid-way: the map just stays where it is.
+        }
     }
 
     /** Where people sent an SOS from. */
@@ -446,6 +502,12 @@ class PinpointMap(private val view: NavigationView) {
         /** Friends' routes are a little see-through, so your own blue route stays on top. */
         const val ROUTE_ALPHA = 0xCC shl 24
         const val STALE_ALPHA = 0.45f
+        /** A lighter blue than the road being ridden now. */
+        const val ONWARD_COLOR = 0xFF8AB4F8.toInt()
+        /** Room for the card under a stop being shown, as a share of what's fitted. */
+        const val ROOM_BELOW = 0.9
+        const val ROOM_ABOVE = 0.3
+        const val MIN_SPAN = 0.005
 
         /** A plain dark map in the design system's neutrals. */
         const val DARK_STYLE = """[

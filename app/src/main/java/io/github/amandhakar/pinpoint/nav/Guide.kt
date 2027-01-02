@@ -89,6 +89,12 @@ class Guide(
      */
     val marksOwnStops: Boolean get() = ownMarkers
 
+    /** The route past the next stop, or nothing with no stop ahead. */
+    fun onwardPoints(): List<LatLng> {
+        if (!isGuiding || stops.isEmpty()) return emptyList()
+        return runCatching { navigator?.routeSegments?.drop(1)?.flatMap { it.latLngs } }.getOrNull().orEmpty()
+    }
+
     /** Used for the next route, including a retarget. */
     var travelMode: TravelMode = TravelMode.CAR
         set(value) {
@@ -100,6 +106,7 @@ class Guide(
 
     /** Pinpoint's own spoken turns, with distances (see [VoiceGuide]). */
     private val voice = VoiceGuide.get(activity.application).also {
+        it.towardsStop = { stops.isNotEmpty() }
         it.onUnavailable = {
             ownVoice = false
             applyAudio()
