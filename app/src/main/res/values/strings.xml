@@ -639,7 +639,7 @@
     <string name="stop_choice_search">Search</string>
     <string name="stop_kind_toilets">Toilets</string>
     <string name="stop_ahead">%1$s ahead</string>
-    <string name="stop_added">Added %1$s. New route.</string>
+    <string name="stop_added_rerouting">Added %1$s. New route.</string>
     <string name="stop_full">You have %1$d stops already. Skip one first.</string>
     <string name="stop_back">Back</string>
     <string name="stops_none_ahead">Nothing found just ahead.</string>

@@ -1604,7 +1604,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onStopAdded(title: String) {
         state.navStops = guide.stopsLeft
-        state.say(R.string.stop_added, title)
+        state.say(R.string.stop_added_rerouting, title)
         publishPlan(force = true)
     }
 
