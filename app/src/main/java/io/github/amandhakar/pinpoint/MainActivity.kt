@@ -84,6 +84,7 @@ import io.github.amandhakar.pinpoint.location.LocationFinder
 import io.github.amandhakar.pinpoint.location.locationAccess
 import io.github.amandhakar.pinpoint.location.mustUseSettings
 import io.github.amandhakar.pinpoint.nav.Guide
+import io.github.amandhakar.pinpoint.nav.NavStop
 import io.github.amandhakar.pinpoint.places.DriverLang
 import io.github.amandhakar.pinpoint.places.LandmarkFinder
 import io.github.amandhakar.pinpoint.places.MapLink
@@ -97,6 +98,13 @@ import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.places.SavedPlaces
+import io.github.amandhakar.pinpoint.places.RouteTimes
+import io.github.amandhakar.pinpoint.places.StopKind
+import io.github.amandhakar.pinpoint.places.StopOption
+import io.github.amandhakar.pinpoint.places.StopPlan
+import io.github.amandhakar.pinpoint.places.StopPlans
+import io.github.amandhakar.pinpoint.ui.StopCard
+import io.github.amandhakar.pinpoint.ui.StopSheetUi
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.ui.asPin
 import io.github.amandhakar.pinpoint.ui.DriverUi
@@ -127,6 +135,8 @@ import io.github.amandhakar.pinpoint.ui.PinpointState
 import io.github.amandhakar.pinpoint.ui.RoutePreview
 import io.github.amandhakar.pinpoint.ui.RouteStart
 import io.github.amandhakar.pinpoint.ui.PinpointTheme
+import java.time.Instant
+import java.time.LocalTime
 import java.util.Date
 import java.util.Locale
 import androidx.lifecycle.lifecycleScope
@@ -899,6 +909,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun chooseFrom(start: RouteStart?) {
         state.fromPicking = false
+        // Another start is another road, so stops picked along the old one go.
+        state.addedStops = emptyList()
+        state.stopDismissed = false
         state.routeFrom = start
         previewRoute()
     }
@@ -941,32 +954,146 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         val to = Point(pin.latitude, pin.longitude)
         val apiMode = MeetupRoutes.apiMode(state.travelMode, state.meetupExactTwoWheeler)
         // Rounded to about 11 m, so a fix that wobbles doesn't pay for the same route twice.
-        val key = "${to.lat},${to.lng}|$apiMode|" + String.format(Locale.ROOT, "%.4f,%.4f", from.lat, from.lng)
-        routeCache[key]?.firstOrNull()?.let { return showPreview(from, to, it) }
-        showNoPreview()
-        if (!spendQuota(KEY_ROUTES_QUOTA, 1, DailyQuota.ROUTES_PER_DAY)) return previewFailed(R.string.meetup_routes_limit)
-        state.previewBusy = true
-        search.routes(listOf(from), to, apiMode) { routes, off ->
-            val route = routes?.firstOrNull()
-            if (route != null) routeCache[key] = listOf(route)
-            // The card moved on (another place, start or mode) while this was out.
-            if (request != previewRequest) return@routes
-            if (route == null) {
-                previewFailed(if (off) R.string.from_routes_off else R.string.from_route_failed)
+        val key = "timed|${to.lat},${to.lng}|$apiMode|" + String.format(Locale.ROOT, "%.4f,%.4f", from.lat, from.lng)
+        routeFor(request, key, from, to, apiMode, via = emptyList()) { direct ->
+            val trip = DirectTrip(key, from, apiMode, direct)
+            directTrip = trip
+            val stops = state.addedStops
+            if (stops.isEmpty()) {
+                showPreview(from, to, direct, trip)
             } else {
-                showPreview(from, to, route)
+                val via = stops.map { it.point }
+                routeFor(request, "$key|via ${via.joinToString(";") { "${it.lat},${it.lng}" }}", from, to, apiMode, via) {
+                    showPreview(from, to, it, trip)
+                }
             }
         }
     }
 
-    private fun showPreview(from: Point, to: Point, route: PlanRoute) {
+    /** The route through [via], from the cache or one paid request. */
+    private fun routeFor(request: Int, key: String, from: Point, to: Point, apiMode: String, via: List<Point>, onRoute: (PlanRoute) -> Unit) {
+        routeCache[key]?.firstOrNull()?.let { return onRoute(it) }
+        showNoPreview()
+        if (!spendQuota(KEY_ROUTES_QUOTA, 1, DailyQuota.ROUTES_PER_DAY)) return previewFailed(R.string.meetup_routes_limit)
+        state.previewBusy = true
+        // Step times are only needed on the direct route, to search along it.
+        search.routes(listOf(from), to, apiMode, via, timed = via.isEmpty()) { routes, off ->
+            val route = routes?.firstOrNull()
+            if (route != null) routeCache[key] = listOf(route)
+            // The card moved on (another place, start, mode or stop) while this was out.
+            if (request != previewRequest) return@routes
+            if (route == null) {
+                previewFailed(if (off) R.string.from_routes_off else R.string.from_route_failed)
+            } else {
+                onRoute(route)
+            }
+        }
+    }
+
+    private fun showPreview(from: Point, to: Point, route: PlanRoute, trip: DirectTrip) {
         state.previewBusy = false
         state.previewProblem = null
-        state.preview = RoutePreview(route.seconds, route.meters)
+        val stops = state.addedStops
+        val extra = if (stops.isEmpty()) null else (route.seconds - trip.route.seconds).coerceAtLeast(0)
+        state.preview = RoutePreview(route.seconds, route.meters, extra)
         val start = state.routeFrom?.let { MapMark("from", it.point.toLatLng(), it.name) }
-        map.setPreview(MapRoute("preview", route.points.map { it.toLatLng() }, YOUR_ROUTE_COLOR), start)
+        val marks = stops.mapIndexed { i, stop -> MapMark("via$i", stop.point.toLatLng(), stop.name) }
+        map.setPreview(MapRoute("preview", route.points.map { it.toLatLng() }, YOUR_ROUTE_COLOR), start, marks)
         map.showAll((route.points + from + to).map { it.toLatLng() })
+        state.stopDepartMs = System.currentTimeMillis()
+        state.stopsOffered = state.travelMode != TravelMode.WALK && trip.route.steps.isNotEmpty()
+        suggestStop()
     }
+
+    // --- Stops along the previewed route -----------------------------------------------------
+
+    /** The route without stops, which searches run along. */
+    private class DirectTrip(val key: String, val from: Point, val apiMode: String, val route: PlanRoute)
+
+    private var directTrip: DirectTrip? = null
+    private var stopCardRequest = 0
+    private var stopSheetRequest = 0
+    private val stopCache = mutableMapOf<String, List<StopOption>>()
+
+    private fun departMinute(): Int = LocalTime.now().let { it.hour * 60 + it.minute }
+
+    /** One suggestion for what suits this drive, if anything does. */
+    private fun suggestStop() {
+        val request = ++stopCardRequest
+        state.stopCard = null
+        state.stopCardBusy = false
+        val trip = directTrip ?: return
+        if (!state.stopsOffered || state.stopDismissed || state.addedStops.isNotEmpty()) return
+        val plan = StopPlans.suggest(trip.route.seconds, departMinute()) ?: return
+        state.stopCardBusy = true
+        findStops(trip, plan) { found, _ ->
+            if (request != stopCardRequest) return@findStops
+            state.stopCardBusy = false
+            state.stopCard = found?.firstOrNull()?.let { StopCard(plan, it) }
+        }
+    }
+
+    /** Places for [plan], from the cache or one paid search. */
+    private fun findStops(trip: DirectTrip, plan: StopPlan, onResult: (List<StopOption>?, Int?) -> Unit) {
+        val now = System.currentTimeMillis()
+        // Opening hours are judged from now, so an answer is reused for half an hour at most.
+        val key = "${trip.key}|${plan.kind}|${plan.atSeconds / 600}|${now / STOPS_FRESH_MS}"
+        stopCache[key]?.let { return onResult(it, null) }
+        val slice = RouteTimes.of(trip.route)?.around(plan.atSeconds) ?: return onResult(null, R.string.stops_failed)
+        if (!spendQuota(KEY_STOPS_QUOTA, 1, DailyQuota.STOP_SEARCHES_PER_DAY)) return onResult(null, R.string.stops_limit)
+        search.alongRoute(plan.kind, slice, trip.from, trip.apiMode, Instant.ofEpochMilli(now)) { found ->
+            if (found != null) stopCache[key] = found
+            onResult(found, if (found == null) R.string.stops_failed else null)
+        }
+    }
+
+    override fun openStops() = chooseStopKind(state.stopCard?.plan?.kind ?: StopKind.FOOD)
+
+    override fun chooseStopKind(kind: StopKind) {
+        val trip = directTrip ?: return
+        val plan = state.stopCard?.plan?.takeIf { it.kind == kind }
+            ?: StopPlans.forKind(kind, trip.route.seconds, departMinute())
+        val request = ++stopSheetRequest
+        val sheet = StopSheetUi(kind, longTrip = StopPlans.isLong(trip.route.seconds))
+        state.stopSheet = sheet
+        findStops(trip, plan) { found, problem ->
+            if (request != stopSheetRequest) return@findStops
+            if (kind == StopKind.TOILET && found?.isEmpty() == true) {
+                // Public toilets are thinly listed; petrol pumps are the next best place to look.
+                findStops(trip, plan.copy(kind = StopKind.FUEL)) { pumps, pumpProblem ->
+                    if (request == stopSheetRequest) {
+                        state.stopSheet = sheet.copy(busy = false, options = pumps.orEmpty(), problem = pumpProblem, pumpsForToilets = true)
+                    }
+                }
+            } else {
+                state.stopSheet = sheet.copy(busy = false, options = found.orEmpty(), problem = problem)
+            }
+        }
+    }
+
+    override fun closeStops() {
+        stopSheetRequest++
+        state.stopSheet = null
+    }
+
+    override fun addStop(stop: StopOption) {
+        closeStops()
+        if (state.addedStops.size >= MAX_STOPS || state.addedStops.any { it.point == stop.point }) return
+        state.addedStops = (state.addedStops + stop).sortedBy { it.toSeconds }
+        previewRoute()
+    }
+
+    override fun removeStop(stop: StopOption) {
+        state.addedStops = state.addedStops - stop
+        previewRoute()
+    }
+
+    override fun dismissStop() {
+        state.stopDismissed = true
+        state.stopCard = null
+    }
+
+    override fun skipStop() = guide.skipStop()
 
     private fun previewFailed(@StringRes problem: Int) {
         showNoPreview()
@@ -977,6 +1104,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     private fun showNoPreview() {
         state.preview = null
         map.setPreview(null, null)
+        stopCardRequest++
+        state.stopsOffered = false
+        state.stopCard = null
+        state.stopCardBusy = false
     }
 
     /** Takes the preview down and goes back to My location. */
@@ -988,6 +1119,10 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.fromPicking = false
         state.previewBusy = false
         state.previewProblem = null
+        state.addedStops = emptyList()
+        state.stopDismissed = false
+        directTrip = null
+        closeStops()
         showNoPreview()
     }
 
@@ -1147,7 +1282,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         spotFromMeetup = null
         state.arrived = false
         state.phase = NavPhase.ROUTING
-        guide.navigateTo(pin, name)
+        guide.navigateTo(pin, name, state.addedStops.map { NavStop(it.point.toLatLng(), it.name) })
     }
 
     /** The navigation notification's buttons. */
@@ -1276,9 +1411,16 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onRouteChanged() = publishPlan()
 
+    override fun onStopPassed(title: String, reached: Boolean) {
+        state.navStops = guide.stopsLeft
+        state.say(if (reached) R.string.stop_reached else R.string.stop_skipped, title)
+        publishPlan(force = true)
+    }
+
     override fun onGuidanceStarted() {
         state.phase = NavPhase.GUIDING
         state.arrived = false
+        state.navStops = guide.stopsLeft
         spotFromMeetup = null
         padMap()
         clearMeetupRoutes()
@@ -1315,6 +1457,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         heading = null
         throttle.reset()
         state.phase = NavPhase.IDLE
+        state.navStops = 0
         padMap()
         publishPlan(force = true)
         clearPin()
@@ -1767,7 +1910,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
     }
 
     private fun myEtaAt(): Long? =
-        if (state.liveGoal != null) guide.remaining()?.let { (seconds, _) -> System.currentTimeMillis() + seconds * 1000L } else null
+        if (state.liveGoal != null) tripLeft()?.let { (seconds, _) -> System.currentTimeMillis() + seconds * 1000L } else null
 
     /** The middle of everyone whose location is in, you included. */
     private fun groupMiddle(): Point? {
@@ -1804,6 +1947,18 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             capNoticeShown = true
             state.say(R.string.live_cap_reached)
         }
+    }
+
+    /**
+     * Seconds and metres to the destination. With stops ahead the navigator's own figure only
+     * goes as far as the next one, so the turn-by-turn feed's total is used.
+     */
+    private fun tripLeft(): Pair<Int, Int>? {
+        if (guide.stopsLeft == 0) return guide.remaining()
+        val turn = state.navTurn ?: return null
+        val seconds = turn.secondsLeft ?: return null
+        val meters = turn.metersLeft ?: return null
+        return seconds to meters
     }
 
     private fun liveTitle(): String =
@@ -2552,7 +2707,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                     ?.map { Point(it.latitude, it.longitude) }
                     ?.let { RouteLine.encode(RouteLine.thin(it)) }
                 val place = heading.takeIf { state.liveGoal == null }
-                val left = guide.remaining()
+                val left = tripLeft()
                 Plan(
                     goal = state.liveGoal ?: LiveGoal.PLACE,
                     target = following.takeIf { state.liveGoal == LiveGoal.FOLLOW },
@@ -2691,6 +2846,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val KEY_EXACT_TWO_WHEELER = "meetup_exact_two_wheeler"
         const val KEY_SPOTS_QUOTA = "quota_spots"
         const val KEY_ROUTES_QUOTA = "quota_routes"
+        const val KEY_STOPS_QUOTA = "quota_stops"
+        const val STOPS_FRESH_MS = 30 * 60_000L
+        const val MAX_STOPS = 3
 
         /** How long the travel mode must stay put before meetup routes are fetched for it. */
         const val MODE_SETTLE_MS = 700L

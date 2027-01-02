@@ -126,7 +126,8 @@ class PinpointMap(private val view: NavigationView) {
     }
 
     /** The pin card's route preview, with a marker at its start when that isn't where you are. */
-    fun setPreview(route: MapRoute?, start: MapMark?) {
+    fun setPreview(route: MapRoute?, start: MapMark?, stops: List<MapMark> = emptyList()) {
+        setLayer("via", stops, BitmapDescriptorFactory.HUE_ORANGE)
         wantedPreview = route to start
         applyPreview()
     }

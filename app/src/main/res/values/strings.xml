@@ -606,4 +606,39 @@
     <string name="from_route_failed">Couldn\'t get the route. Check your connection and try again.</string>
     <string name="from_start_here">Start from my location</string>
     <string name="from_start_note">Turn-by-turn guides you from where you are, not from %1$s.</string>
+    <!-- Stops along the previewed route -->
+    <string name="stop_add_one">Add a stop</string>
+    <string name="stop_add">Add stop</string>
+    <string name="stop_add_short">Add</string>
+    <string name="stop_others">Others</string>
+    <string name="stop_no">No</string>
+    <string name="stop_breakfast">Breakfast around %1$s?</string>
+    <string name="stop_lunch">Lunch around %1$s?</string>
+    <string name="stop_dinner">Dinner around %1$s?</string>
+    <string name="stop_food_at">Something to eat around %1$s?</string>
+    <string name="stop_break">Fuel and toilet break around %1$s?</string>
+    <string name="stop_toilet_at">Toilet break around %1$s?</string>
+    <string name="stop_stay">Stay the night around %1$s?</string>
+    <string name="stop_kind_food">Food</string>
+    <string name="stop_kind_fuel">Fuel</string>
+    <string name="stop_kind_toilet">Toilet</string>
+    <string name="stop_kind_stay">Stay</string>
+    <string name="stop_extra">about +%1$d min</string>
+    <string name="stop_rating_extra">%1$.1f rating · %2$s</string>
+    <string name="stop_facts_time">%1$s · around %2$s</string>
+    <string name="stop_via">Via %1$s</string>
+    <string name="stop_remove">Remove %1$s</string>
+    <string name="stop_skip">Skip stop</string>
+    <string name="stop_reached">Reached %1$s. Carrying on.</string>
+    <string name="stop_skipped">Skipped %1$s.</string>
+    <string name="stops_looking">Looking along your route…</string>
+    <string name="stops_none">Nothing found along this part of the route.</string>
+    <string name="stops_pumps_for_toilets">No public toilets listed here. These are petrol pumps, which often have one.</string>
+    <string name="stops_limit">Today\'s limit for stop searches on this phone is used up. It resets tomorrow.</string>
+    <string name="stops_failed">Couldn\'t look for stops. Check your connection and try again.</string>
+    <string name="stops_from_google">Places and times from Google</string>
+    <plurals name="stops_added">
+        <item quantity="one">Includes %1$d stop, which adds %2$s</item>
+        <item quantity="other">Includes %1$d stops, which add %2$s</item>
+    </plurals>
 </resources>

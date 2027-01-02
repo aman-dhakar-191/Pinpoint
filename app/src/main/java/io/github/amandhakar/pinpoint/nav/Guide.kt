@@ -11,6 +11,9 @@ import com.google.android.libraries.navigation.RoutingOptions
 import com.google.android.libraries.navigation.Waypoint
 import io.github.amandhakar.pinpoint.R
 
+/** A place to stop at on the way. */
+data class NavStop(val position: LatLng, val title: String)
+
 /**
  * Turn-by-turn guidance through the Google Navigation SDK.
  *
@@ -19,7 +22,7 @@ import io.github.amandhakar.pinpoint.R
  * accepted.
  *
  * Billing: Google bills each destination set with [Navigator.setDestination], including each
- * [retarget] towards a friend who moved. Starting guidance and rerouting along the way are free.
+ * stop on the way and each [retarget] towards a friend who moved. Starting guidance and rerouting along the way are free.
  */
 class Guide(
     private val activity: Activity,
@@ -37,6 +40,9 @@ class Guide(
         /** The route changed: rerouted, or a new destination. */
         fun onRouteChanged()
 
+        /** A stop on the way is behind: [reached], or skipped. Guidance carries on. */
+        fun onStopPassed(title: String, reached: Boolean)
+
         /**
          * Guidance an earlier screen started is still running, after Android rebuilt the screen.
          * [destination] and [title] are where it goes, when the Navigation SDK says.
@@ -47,7 +53,11 @@ class Guide(
     private var navigator: Navigator? = null
     private var gettingNavigator = false
     private val waitingForNavigator = mutableListOf<(Navigator) -> Unit>()
-    private val arrivalListener = Navigator.ArrivalListener { if (isGuiding) listener.onArrived() }
+    private val arrivalListener = Navigator.ArrivalListener { event ->
+        if (isGuiding) {
+            if (event.isFinalDestination) listener.onArrived() else nextLeg(reached = true)
+        }
+    }
     private val routeListener = Navigator.RouteChangedListener {
         if (isGuiding) {
             voice.routeChanged()
@@ -57,6 +67,9 @@ class Guide(
 
     var isGuiding: Boolean = false
         private set
+
+    /** Stops still ahead, before the destination. */
+    val stopsLeft: Int get() = stops.size
 
     /** Used for the next route, including a retarget. */
     var travelMode: TravelMode = TravelMode.CAR
@@ -102,15 +115,24 @@ class Guide(
     /** Counts route requests, so an answer to one that was cancelled is ignored. */
     private var routeRequest = 0
 
-    /** Plans a route from where the phone is to [destination] and starts guidance. */
-    fun navigateTo(destination: LatLng, title: String) {
+    /**
+     * Plans a route from where the phone is to [destination], through [via] in order, and starts
+     * guidance.
+     */
+    fun navigateTo(destination: LatLng, title: String, via: List<NavStop> = emptyList()) {
         val request = ++routeRequest
         withNavigator { navigator ->
             if (request != routeRequest) return@withNavigator
-            val waypoint = waypoint(destination, title) ?: return@withNavigator
-            navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
+            val waypoints = (via + NavStop(destination, title)).map { waypoint(it.position, it.title) ?: return@withNavigator }
+            val route = if (via.isEmpty()) {
+                navigator.setDestination(waypoints.first(), routingOptions())
+            } else {
+                navigator.setDestinations(waypoints, routingOptions())
+            }
+            route.setOnResultListener { status ->
                 if (request != routeRequest) return@setOnResultListener
                 if (status == Navigator.RouteStatus.OK) {
+                    stops = via.map { it.title }
                     listener.onRouteFound()
                     notification?.destination = title
                     followTurns(navigator)
@@ -138,6 +160,7 @@ class Guide(
         navigator.setDestination(waypoint, routingOptions()).setOnResultListener { status ->
             if (!isGuiding) return@setOnResultListener
             if (status == Navigator.RouteStatus.OK) {
+                stops = emptyList()
                 notification?.destination = title
                 if (!navigator.isGuidanceRunning) navigator.startGuidance()
             } else {
@@ -151,9 +174,28 @@ class Guide(
     fun remaining(): Pair<Int, Int>? =
         if (isGuiding) runCatching { navigator?.currentTimeAndDistance?.let { it.seconds to it.meters } }.getOrNull() else null
 
-    /** The points of the route being followed now, or null when there's none. */
-    fun routePoints(): List<LatLng>? =
-        if (isGuiding) runCatching { navigator?.currentRouteSegment?.latLngs }.getOrNull() else null
+    /** The points of the route being followed now, through any stops, or null when there's none. */
+    fun routePoints(): List<LatLng>? {
+        if (!isGuiding) return null
+        return runCatching {
+            if (stops.isEmpty()) navigator?.currentRouteSegment?.latLngs
+            else navigator?.routeSegments?.flatMap { it.latLngs }
+        }.getOrNull()
+    }
+
+    /** Leaves out the next stop and heads for what comes after it. */
+    fun skipStop() {
+        if (isGuiding && stops.isNotEmpty()) nextLeg(reached = false)
+    }
+
+    private fun nextLeg(reached: Boolean) {
+        val navigator = navigator ?: return
+        val passed = stops.firstOrNull().orEmpty()
+        stops = stops.drop(1)
+        navigator.continueToNextDestination()
+        navigator.startGuidance()
+        listener.onStopPassed(passed, reached)
+    }
 
     private fun waypoint(destination: LatLng, title: String): Waypoint? = try {
         Waypoint.builder()
@@ -236,7 +278,10 @@ class Guide(
                 running = false
                 return@withNavigator
             }
-            val destination = runCatching { navigator.currentRouteSegment?.destinationWaypoint }.getOrNull()
+            val destination = runCatching {
+                val last = if (stops.isEmpty()) navigator.currentRouteSegment else navigator.routeSegments?.lastOrNull()
+                last?.destinationWaypoint
+            }.getOrNull()
             notification?.destination = destination?.title
             followTurns(navigator)
             applyAudio()
@@ -270,6 +315,7 @@ class Guide(
         navigator = null
         isGuiding = false
         running = false
+        stops = emptyList()
     }
 
     private fun finishGuidance(arrived: Boolean) {
@@ -283,6 +329,7 @@ class Guide(
         val wasGuiding = isGuiding
         isGuiding = false
         running = false
+        stops = emptyList()
         if (wasGuiding || arrived) listener.onGuidanceEnded(arrived)
     }
 
@@ -328,6 +375,9 @@ class Guide(
 
         // Guidance runs in the process, so it outlives an activity that Android rebuilds.
         @Volatile var running = false
+
+        /** Names of the stops still ahead, kept with [running]. */
+        @Volatile var stops: List<String> = emptyList()
 
         @StringRes
         fun navigatorProblem(errorCode: Int): Int = when (errorCode) {

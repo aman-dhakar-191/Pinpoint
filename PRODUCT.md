@@ -41,6 +41,16 @@ location. It's installed from the private app store
 - **Live Updates** on Android 16: navigation and live sharing show as a status bar chip; older
   Android shows ordinary ongoing notifications.
 
+### Stops on the way
+- After **Preview route** (car or two-wheeler), one card suggests a stop for that drive, with
+  Google's rating and about how many minutes it adds: **Add stop**, **Others** or **No**.
+- What it suggests: food when a mealtime falls in a drive of 45 minutes or more, a fuel and toilet
+  break from 2 hours, and a stay only on drives of 6 hours or more that run into the night.
+- **Add a stop** lists places for Food, Fuel, Toilet and (on long drives) Stay. A kind is searched
+  only when you pick it. Up to 3 stops; the preview and turn-by-turn go through them in order, and
+  **Skip stop** leaves the next one out while navigating.
+- Capped at 20 stop searches a day on each phone.
+
 ### Tell the driver
 - On any pin card: the best-known spot near the destination (flyover, bridge, metro or railway
   station, mall, theatre, temple, named junction) and a line to read out or show an auto or cab

@@ -1,0 +1,197 @@
+package io.github.amandhakar.pinpoint.ui
+
+import android.text.format.DateFormat
+import androidx.annotation.StringRes
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.amandhakar.pinpoint.R
+import io.github.amandhakar.pinpoint.live.RouteEta
+import io.github.amandhakar.pinpoint.places.Meal
+import io.github.amandhakar.pinpoint.places.StopKind
+import io.github.amandhakar.pinpoint.places.StopOption
+import java.util.Date
+
+/** Stops on the way, above Start: the ones added, then one suggestion or "Add a stop". */
+@Composable
+internal fun StopsSection(state: PinpointState, enabled: Boolean, actions: MapActions) {
+    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        state.addedStops.forEach { stop ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Place, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.tertiary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.stop_via, stop.name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { actions.removeStop(stop) }, enabled = enabled) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.stop_remove, stop.name))
+                }
+            }
+        }
+        val card = state.stopCard
+        when {
+            state.stopCardBusy -> Busy(stringResource(R.string.stops_looking))
+            card != null && state.addedStops.isEmpty() -> SuggestionCard(card, state, enabled, actions)
+            state.stopsOffered && state.addedStops.size < 3 -> TextButton(onClick = actions::openStops, enabled = enabled) {
+                Icon(Icons.Rounded.Add, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.stop_add_one))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionCard(card: StopCard, state: PinpointState, enabled: Boolean, actions: MapActions) {
+    val option = card.option
+    val time = clockTime(state.stopDepartMs + option.toSeconds * 1000)
+    val headline = when (card.plan.kind) {
+        StopKind.FOOD -> when (card.plan.meal) {
+            Meal.BREAKFAST -> stringResource(R.string.stop_breakfast, time)
+            Meal.LUNCH -> stringResource(R.string.stop_lunch, time)
+            Meal.DINNER -> stringResource(R.string.stop_dinner, time)
+            null -> stringResource(R.string.stop_food_at, time)
+        }
+        StopKind.FUEL -> stringResource(R.string.stop_break, time)
+        StopKind.TOILET -> stringResource(R.string.stop_toilet_at, time)
+        StopKind.STAY -> stringResource(R.string.stop_stay, time)
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)) {
+            Text(headline, style = MaterialTheme.typography.titleSmall)
+            Text(option.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(facts(option), style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { actions.addStop(option) }, enabled = enabled) { Text(stringResource(R.string.stop_add)) }
+                TextButton(onClick = actions::openStops, enabled = enabled) { Text(stringResource(R.string.stop_others)) }
+                TextButton(onClick = actions::dismissStop, enabled = enabled) { Text(stringResource(R.string.stop_no)) }
+            }
+        }
+    }
+}
+
+/** Places to stop at, one kind at a time. Each kind is searched only when its chip is picked. */
+@Composable
+internal fun StopSheet(sheet: StopSheetUi, state: PinpointState, actions: MapActions) {
+    ActionSheet(
+        onDismissRequest = actions::closeStops,
+        title = { Text(stringResource(R.string.stop_add_one)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StopKind.values().filter { it != StopKind.STAY || sheet.longTrip }.forEach { kind ->
+                        FilterChip(
+                            selected = kind == sheet.kind,
+                            onClick = { actions.chooseStopKind(kind) },
+                            label = { Text(stringResource(label(kind))) },
+                        )
+                    }
+                }
+                val problem = sheet.problem
+                when {
+                    sheet.busy -> Busy(stringResource(R.string.stops_looking))
+                    problem != null -> Text(stringResource(problem), color = MaterialTheme.colorScheme.error)
+                    sheet.options.isEmpty() -> Text(stringResource(R.string.stops_none))
+                    else -> {
+                        if (sheet.pumpsForToilets) {
+                            Text(stringResource(R.string.stops_pumps_for_toilets), style = MaterialTheme.typography.bodySmall)
+                        }
+                        sheet.options.forEach { option ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(option.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        stringResource(
+                                            R.string.stop_facts_time,
+                                            facts(option),
+                                            clockTime(state.stopDepartMs + option.toSeconds * 1000),
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                FilledTonalButton(onClick = { actions.addStop(option) }) { Text(stringResource(R.string.stop_add_short)) }
+                            }
+                        }
+                        Text(
+                            stringResource(R.string.stops_from_google),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = actions::closeStops) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun Busy(text: String) {
+    Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** "4.4 rating · about +4 min", or without the rating when Google has none. */
+@Composable
+private fun facts(option: StopOption): String {
+    val extra = stringResource(R.string.stop_extra, RouteEta.minutes(option.extraSeconds))
+    val rating = option.rating ?: return extra
+    return stringResource(R.string.stop_rating_extra, rating, extra)
+}
+
+@Composable
+private fun clockTime(atMillis: Long): String = DateFormat.getTimeFormat(LocalContext.current).format(Date(atMillis))
+
+@StringRes
+private fun label(kind: StopKind): Int = when (kind) {
+    StopKind.FOOD -> R.string.stop_kind_food
+    StopKind.FUEL -> R.string.stop_kind_fuel
+    StopKind.TOILET -> R.string.stop_kind_toilet
+    StopKind.STAY -> R.string.stop_kind_stay
+}

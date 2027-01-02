@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -67,6 +68,12 @@ fun NavControls(state: PinpointState, actions: MapActions, liveActions: LiveActi
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             EndButton(state, actions)
             NavMuteButton(muted = state.navMuted, onClick = actions::toggleNavMute)
+        }
+        if (state.navStops > 0) {
+            // Without this a stop you drive past would keep pulling the route back to it.
+            FilledTonalButton(onClick = actions::skipStop, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.stop_skip))
+            }
         }
     }
 }
