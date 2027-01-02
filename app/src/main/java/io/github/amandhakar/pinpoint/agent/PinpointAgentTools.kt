@@ -77,7 +77,7 @@ class PinpointAgentTools : AgentToolService() {
             "theatre, temple, junction) and a ready line to tell an auto or cab driver, in English, Telugu and Hindi. " +
             "place_details gives a place's rating, opening hours, phone, website, price level, description and recent " +
             "reviews; ask for it only when the user wants to know about a place, since each lookup is a paid Google request. " +
-            "To plan a trip with stops: find_stops looks along the way for food, fuel, toilets or a stay; route_eta " +
+            "To plan a trip with stops: find_stops looks along the way for food, chai, fuel, toilets or a stay; route_eta " +
             "with stops gives the time and distance through them; start_navigation with stops gets guidance ready " +
             "through them. find_stops is capped per day, so ask for one kind at a time and only when wanted. " +
             "A trip that's already running can't have a stop inserted: start_navigation again with the stops, and " +
@@ -500,16 +500,16 @@ class PinpointAgentTools : AgentToolService() {
     private val findStops = AgentTool(
         name = "find_stops",
         title = "Find stops on the way",
-        description = "Finds places to stop at on the road to a destination: food, fuel, toilet or stay (stays only " +
+        description = "Finds places to stop at on the road to a destination: food, chai, fuel, toilet or stay (stays only " +
             "on drives of ${StopPlans.LONG_TRIP / 3600} hours or more). Looks around the point of the drive where that stop " +
-            "makes sense (a mealtime, about two hours in, or nightfall), leaving now. Each result has its rating, " +
+            "makes sense (a mealtime, a break an hour or two in, or nightfall), leaving now. Each result has its rating, " +
             "distance from the start, about how many minutes it adds, and stop (\"lat,lng\") to pass in the stops " +
             "of route_eta or start_navigation, with its name in stop_names. Without kind, picks what suits the drive. " +
             "Each call is a paid Google search with a daily limit shared with the app.",
         inputSchema = schema {
             string("to", "Where to: a place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
             string("from", "Optional start: a saved place_id or \"lat,lng\". Default: where the phone is now")
-            string("kind", "food, fuel, toilet or stay. Default: what suits the drive")
+            string("kind", "food, chai (tea stalls), fuel, toilet or stay. Default: what suits the drive")
             string("mode", "car (default) or two_wheeler")
         },
         readOnly = true,
@@ -519,7 +519,7 @@ class PinpointAgentTools : AgentToolService() {
         val fromId = args.optString("from").trim().ifEmpty { null }
         val kindKey = args.optString("kind").trim().lowercase(Locale.ROOT)
         val asked = if (kindKey.isEmpty()) null else StopKind.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == kindKey }
-            ?: throw IllegalArgumentException("kind must be food, fuel, toilet or stay")
+            ?: throw IllegalArgumentException("kind must be food, chai, fuel, toilet or stay")
         val modeKey = args.optString("mode").trim().lowercase(Locale.ROOT).ifEmpty { "car" }
         val mode = TravelMode.entries.firstOrNull { it.key == modeKey && it != TravelMode.WALK }
             ?: throw IllegalArgumentException("mode must be car or two_wheeler")
@@ -570,7 +570,7 @@ class PinpointAgentTools : AgentToolService() {
             ?: return@AgentTool ToolResult.error("Google didn't give enough about this route to search along it.")
 
         val departMinute = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
-        val suggested = StopPlans.suggest(route.seconds, departMinute)
+        val suggested = StopPlans.suggest(route.seconds, departMinute, mode == TravelMode.TWO_WHEELER)
         val plan = when {
             asked == null -> suggested ?: StopPlans.forKind(StopKind.FOOD, route.seconds, departMinute)
             suggested?.kind == asked -> suggested

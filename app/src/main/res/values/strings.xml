@@ -621,6 +621,8 @@
     <string name="stop_toilet_at">Toilet break around %1$s?</string>
     <string name="stop_stay">Stay the night around %1$s?</string>
     <string name="stop_kind_food">Food</string>
+    <string name="stop_kind_chai">Chai</string>
+    <string name="stop_chai">Chai break around %1$s?</string>
     <string name="stop_kind_fuel">Fuel</string>
     <string name="stop_kind_toilet">Toilet</string>
     <string name="stop_kind_stay">Stay</string>

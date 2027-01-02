@@ -100,6 +100,7 @@ private fun SuggestionCard(card: StopCard, state: PinpointState, enabled: Boolea
             Meal.DINNER -> stringResource(R.string.stop_dinner, time)
             null -> stringResource(R.string.stop_food_at, time)
         }
+        StopKind.CHAI -> stringResource(R.string.stop_chai, time)
         StopKind.FUEL -> stringResource(R.string.stop_break, time)
         StopKind.TOILET -> stringResource(R.string.stop_toilet_at, time)
         StopKind.STAY -> stringResource(R.string.stop_stay, time)
@@ -217,12 +218,13 @@ internal fun NavStopSheet(sheet: NavStopUi, state: PinpointState, actions: MapAc
 private fun NavChoices(actions: MapActions) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BigChoice(stringResource(R.string.stop_kind_food), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.FOOD) }
-        BigChoice(stringResource(R.string.stop_kind_fuel), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.FUEL) }
+        BigChoice(stringResource(R.string.stop_kind_chai), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.CHAI) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BigChoice(stringResource(R.string.stop_kind_fuel), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.FUEL) }
         BigChoice(stringResource(R.string.stop_kind_toilets), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.TOILET) }
-        BigChoice(stringResource(R.string.stop_choice_search), Modifier.weight(1f)) { actions.showNavSearch() }
     }
+    BigChoice(stringResource(R.string.stop_choice_search), Modifier.fillMaxWidth()) { actions.showNavSearch() }
 }
 
 @Composable
@@ -322,6 +324,7 @@ private fun clockTime(atMillis: Long): String = DateFormat.getTimeFormat(LocalCo
 @StringRes
 private fun label(kind: StopKind): Int = when (kind) {
     StopKind.FOOD -> R.string.stop_kind_food
+    StopKind.CHAI -> R.string.stop_kind_chai
     StopKind.FUEL -> R.string.stop_kind_fuel
     StopKind.TOILET -> R.string.stop_kind_toilet
     StopKind.STAY -> R.string.stop_kind_stay

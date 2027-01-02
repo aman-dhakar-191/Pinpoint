@@ -1057,7 +1057,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.stopCardBusy = false
         val trip = directTrip ?: return
         if (!state.stopsOffered || state.stopDismissed || state.addedStops.isNotEmpty()) return
-        val plan = StopPlans.suggest(trip.route.seconds, departMinute()) ?: return
+        val plan = StopPlans.suggest(trip.route.seconds, departMinute(), state.travelMode == TravelMode.TWO_WHEELER) ?: return
         state.stopCardBusy = true
         findStops(trip, plan) { found, _ ->
             if (request != stopCardRequest) return@findStops
