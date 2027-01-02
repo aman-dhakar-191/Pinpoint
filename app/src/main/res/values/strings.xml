@@ -449,6 +449,7 @@
     <string name="agent_bg_on">Allowed: agents can find where you are even when Pinpoint isn\'t open. Change it in Android\'s app settings.</string>
     <string name="agent_bg_allow">Allow location all the time</string>
     <string name="agent_channel">Agent actions</string>
+    <string name="agent_nav_via">Via %1$s.</string>
     <string name="agent_nav_title">Navigate to %1$s</string>
     <string name="agent_nav_text">%1$s got this ready (%2$s). Tap to start.</string>
     <string name="agent_share_title">Text your location to %1$s</string>

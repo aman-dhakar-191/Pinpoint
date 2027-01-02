@@ -103,6 +103,7 @@ import io.github.amandhakar.pinpoint.places.StopKind
 import io.github.amandhakar.pinpoint.places.StopOption
 import io.github.amandhakar.pinpoint.places.StopPlan
 import io.github.amandhakar.pinpoint.places.StopPlans
+import io.github.amandhakar.pinpoint.places.MAX_STOPS
 import io.github.amandhakar.pinpoint.ui.StopCard
 import io.github.amandhakar.pinpoint.ui.StopSheetUi
 import io.github.amandhakar.pinpoint.nav.TravelMode
@@ -396,8 +397,19 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         chooseTravelMode(TravelMode.of(intent.getStringExtra(EXTRA_MODE)))
         val position = LatLng(lat, lng)
         dropPin(position, intent.getStringExtra(EXTRA_NAME))
+        // Stops the agent asked for, shown on the card too in case guidance can't start yet.
+        state.addedStops = agentStops(intent)
         map.moveTo(position, MY_LOCATION_ZOOM)
         startNavigation()
+    }
+
+    private fun agentStops(intent: Intent): List<StopOption> {
+        val lats = intent.getDoubleArrayExtra(EXTRA_STOP_LATS) ?: return emptyList()
+        val lngs = intent.getDoubleArrayExtra(EXTRA_STOP_LNGS) ?: return emptyList()
+        val names = intent.getStringArrayExtra(EXTRA_STOP_NAMES) ?: return emptyList()
+        return (0 until minOf(lats.size, lngs.size, names.size, MAX_STOPS)).map {
+            StopOption(names[it], null, Point(lats[it], lngs[it]), null, null, 0, toSeconds = 0, extraSeconds = 0)
+        }
     }
 
     override fun openAgentSettings() {
@@ -2853,6 +2865,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val EXTRA_LNG = "lng"
         const val EXTRA_NAME = "name"
         const val EXTRA_MODE = "mode"
+        const val EXTRA_STOP_LATS = "stop_lats"
+        const val EXTRA_STOP_LNGS = "stop_lngs"
+        const val EXTRA_STOP_NAMES = "stop_names"
         private const val AGENT_NAV_DELAY_MS = 1_200L
 
         /** About a kilometre across on a phone: the destination with the 450 m around it where landmarks count. */
@@ -2868,7 +2883,6 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val KEY_ROUTES_QUOTA = "quota_routes"
         const val KEY_STOPS_QUOTA = "quota_stops"
         const val STOPS_FRESH_MS = 30 * 60_000L
-        const val MAX_STOPS = 3
 
         /** How long the travel mode must stay put before meetup routes are fetched for it. */
         const val MODE_SETTLE_MS = 700L

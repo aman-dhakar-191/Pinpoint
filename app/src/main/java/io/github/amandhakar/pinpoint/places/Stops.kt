@@ -37,6 +37,12 @@ data class StopOption(
     val toMeters: Int? = null,
 )
 
+/** "17.4,78.3; ChIJabc" as its parts. Agents give several stops this way. */
+fun splitStops(raw: String): List<String> = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** The most stops one trip takes. */
+const val MAX_STOPS = 3
+
 /** Which stop suits a drive, from how long it is and when it starts. */
 object StopPlans {
     /** Shorter drives get no suggestion of their own, only "Add a stop". */

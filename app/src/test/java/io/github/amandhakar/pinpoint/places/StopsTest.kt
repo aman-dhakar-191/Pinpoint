@@ -135,6 +135,12 @@ class StopsTest {
     }
 
     @Test
+    fun severalStopsSplitOnSemicolons() {
+        assertEquals(listOf("17.4,78.3", "ChIJabc"), splitStops(" 17.4,78.3 ; ChIJabc;"))
+        assertTrue(splitStops("").isEmpty())
+    }
+
+    @Test
     fun noPlacesIsEmpty() {
         assertTrue(StopSearch.parse("{}", StopKind.TOILET, 100, depart).isEmpty())
     }

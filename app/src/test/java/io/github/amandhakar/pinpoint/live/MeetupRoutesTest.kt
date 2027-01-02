@@ -73,6 +73,7 @@ class MeetupRoutesTest {
         val route0 = JSONObject().put("distanceMeters", 51_500).put("duration", "4620s").put("legs", legs)
         val route = MeetupRoutes.parse(JSONObject().put("routes", org.json.JSONArray().put(route0)).toString())!!
         assertEquals(listOf(23_000, 28_500), route.legMeters)
+        assertEquals(listOf(0L, 0L), route.legSeconds)
     }
 
     @Test

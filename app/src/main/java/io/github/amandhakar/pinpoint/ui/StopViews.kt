@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.live.RouteEta
+import io.github.amandhakar.pinpoint.places.MAX_STOPS
 import io.github.amandhakar.pinpoint.places.Meal
 import io.github.amandhakar.pinpoint.places.StopKind
 import io.github.amandhakar.pinpoint.places.StopOption
@@ -77,7 +78,7 @@ internal fun StopsSection(state: PinpointState, enabled: Boolean, actions: MapAc
         when {
             state.stopCardBusy -> Busy(stringResource(R.string.stops_looking))
             card != null && state.addedStops.isEmpty() -> SuggestionCard(card, state, enabled, actions)
-            state.stopsOffered && state.addedStops.size < 3 -> TextButton(onClick = actions::openStops, enabled = enabled) {
+            state.stopsOffered && state.addedStops.size < MAX_STOPS -> TextButton(onClick = actions::openStops, enabled = enabled) {
                 Icon(Icons.Rounded.Add, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.stop_add_one))
