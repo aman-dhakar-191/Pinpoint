@@ -38,6 +38,12 @@ import io.github.amandhakar.pinpoint.places.PlaceDetailsJson
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
 import io.github.amandhakar.pinpoint.places.SavedPlaces
+import io.github.amandhakar.pinpoint.places.MAX_STOPS
+import io.github.amandhakar.pinpoint.places.RouteTimes
+import io.github.amandhakar.pinpoint.places.StopKind
+import io.github.amandhakar.pinpoint.places.StopOption
+import io.github.amandhakar.pinpoint.places.StopPlans
+import io.github.amandhakar.pinpoint.places.splitStops
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -71,10 +77,18 @@ class PinpointAgentTools : AgentToolService() {
             "theatre, temple, junction) and a ready line to tell an auto or cab driver, in English, Telugu and Hindi. " +
             "place_details gives a place's rating, opening hours, phone, website, price level, description and recent " +
             "reviews; ask for it only when the user wants to know about a place, since each lookup is a paid Google request. " +
+            "To plan a trip with stops: find_stops looks along the way for food, fuel, toilets or a stay; route_eta " +
+            "with stops gives the time and distance through them; start_navigation with stops gets guidance ready " +
+            "through them. find_stops is capped per day, so ask for one kind at a time and only when wanted. " +
+            "A trip that's already running can't have a stop inserted: start_navigation again with the stops, and " +
+            "the new trip replaces the old one when the user taps it. " +
             "Navigation starts when the user taps the notification Pinpoint shows."
 
     override fun tools(): List<AgentTool> =
-        listOf(whereAmI, searchPlace, placeDetails, listSavedPlaces, savePlace, routeEta, landmarkFor, startNavigation, shareMyLocation)
+        listOf(
+            whereAmI, searchPlace, placeDetails, listSavedPlaces, savePlace, routeEta, findStops, landmarkFor,
+            startNavigation, shareMyLocation,
+        )
 
     private companion object {
         const val CH_AGENT = "agent_actions"
@@ -364,10 +378,13 @@ class PinpointAgentTools : AgentToolService() {
             string("to", "Where to: a place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
             string("from", "Optional start: a saved place_id or \"lat,lng\". Default: where the phone is now")
             string("mode", "car (default), two_wheeler or walk")
+            string("stops", "Optional stops on the way, in order, up to $MAX_STOPS: each a place_id or \"lat,lng\", separated by \";\"")
         },
         readOnly = true,
     ) { args ->
         val toId = args.optString("to").trim()
+        val stopIds = splitStops(args.optString("stops"))
+        require(stopIds.size <= MAX_STOPS) { "At most $MAX_STOPS stops" }
         require(toId.isNotEmpty()) { "to is empty" }
         val fromId = args.optString("from").trim().ifEmpty { null }
         val modeKey = args.optString("mode").trim().lowercase(Locale.ROOT).ifEmpty { "car" }
@@ -382,7 +399,7 @@ class PinpointAgentTools : AgentToolService() {
 
         // The start (often a location fix) and the destination are found side by side, to stay under the
         // bridge's time limit for read-only tools.
-        val (start, dest) = coroutineScope {
+        val (start, dest, via) = coroutineScope {
             val startJob = async {
                 if (fromId != null) resolveTarget(fromId, null, ROUTE_LOOKUP_MS).let { t ->
                     when (t) {
@@ -392,7 +409,14 @@ class PinpointAgentTools : AgentToolService() {
                 } else currentLocation(ROUTE_LOCATION_WAIT_MS).let { l -> Point(l.location.latitude, l.location.longitude) to l }
             }
             val destJob = async { resolveTarget(toId, null, ROUTE_LOOKUP_MS) }
-            startJob.await() to destJob.await()
+            val viaJobs = stopIds.map { async { resolveTarget(it, null, ROUTE_LOOKUP_MS) } }
+            Triple(startJob.await(), destJob.await(), viaJobs.map { it.await() })
+        }
+        val viaPoints = via.map {
+            when (it) {
+                is Target.Found -> it.point
+                is Target.Problem -> return@AgentTool ToolResult.error("stops: " + it.message)
+            }
         }
         val to = when (dest) {
             is Target.Found -> dest
@@ -401,17 +425,14 @@ class PinpointAgentTools : AgentToolService() {
         val (from, fix) = start
 
         // Same daily cap as Meetup's routes, so agents can't run past Google's free allowance.
-        val today = java.time.LocalDate.now().toString()
-        val quota = DailyQuota.parse(prefs.getString(KEY_ROUTES_QUOTA, null))
-        if (!quota.allows(today, 1, DailyQuota.ROUTES_PER_DAY)) {
+        if (!spend(KEY_ROUTES_QUOTA, DailyQuota.ROUTES_PER_DAY)) {
             return@AgentTool ToolResult.error("Pinpoint has used today's ${DailyQuota.ROUTES_PER_DAY} route lookups. It starts again tomorrow.")
         }
-        prefs.edit().putString(KEY_ROUTES_QUOTA, quota.spend(today, 1).encode()).apply()
 
         var off = false
         val route = withTimeoutOrNull(ROUTE_WAIT_MS) {
             suspendCancellableCoroutine<PlanRoute?> { cont ->
-                places.routes(listOf(from), to.point, apiMode) { routes, routesOff ->
+                places.routes(listOf(from), to.point, apiMode, viaPoints) { routes, routesOff ->
                     off = routesOff
                     if (cont.isActive) cont.resume(routes?.firstOrNull())
                 }
@@ -442,8 +463,160 @@ class PinpointAgentTools : AgentToolService() {
             .put("start", fromJson)
             .put("destination", JSONObject().put("lat", to.point.lat).put("lng", to.point.lng)
                 .put("saved", to.saved?.label ?: JSONObject.NULL))
+            .apply { if (viaPoints.isNotEmpty()) put("stops", stopsJson(viaPoints, route)) }
             .put("note", if (estimate) "Two-wheeler time is estimated from a car route (exact two-wheeler routes is off in " +
                 "Pinpoint's Meetup settings). No live traffic." else "No live traffic, so busy hours can take longer."))
+    }
+
+    /** Counts one paid request against today's [cap], shared with the app's own screens. */
+    private fun spend(key: String, cap: Int): Boolean {
+        val prefs = getSharedPreferences(APP_PREFS, android.content.Context.MODE_PRIVATE)
+        val today = java.time.LocalDate.now().toString()
+        val quota = DailyQuota.parse(prefs.getString(key, null))
+        if (!quota.allows(today, 1, cap)) return false
+        prefs.edit().putString(key, quota.spend(today, 1).encode()).apply()
+        return true
+    }
+
+    /** How far along the route each stop is, from the route's own legs. */
+    private fun stopsJson(points: List<Point>, route: PlanRoute): JSONArray {
+        var meters = 0
+        var seconds = 0L
+        return JSONArray().apply {
+            points.forEachIndexed { i, point ->
+                val stop = JSONObject().put("lat", point.lat).put("lng", point.lng)
+                if (route.legMeters.size == points.size + 1 && route.legSeconds.size == points.size + 1) {
+                    meters += route.legMeters[i]
+                    seconds += route.legSeconds[i]
+                    stop.put("distanceFromStart", RouteEta.distanceText(meters))
+                        .put("distanceFromStartKm", RouteEta.km(meters))
+                        .put("minutesFromStart", RouteEta.minutes(seconds))
+                }
+                put(stop)
+            }
+        }
+    }
+
+    private val findStops = AgentTool(
+        name = "find_stops",
+        title = "Find stops on the way",
+        description = "Finds places to stop at on the road to a destination: food, fuel, toilet or stay (stays only " +
+            "on drives of ${StopPlans.LONG_TRIP / 3600} hours or more). Looks around the point of the drive where that stop " +
+            "makes sense (a mealtime, about two hours in, or nightfall), leaving now. Each result has its rating, " +
+            "distance from the start, about how many minutes it adds, and stop (\"lat,lng\") to pass in the stops " +
+            "of route_eta or start_navigation, with its name in stop_names. Without kind, picks what suits the drive. " +
+            "Each call is a paid Google search with a daily limit shared with the app.",
+        inputSchema = schema {
+            string("to", "Where to: a place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
+            string("from", "Optional start: a saved place_id or \"lat,lng\". Default: where the phone is now")
+            string("kind", "food, fuel, toilet or stay. Default: what suits the drive")
+            string("mode", "car (default) or two_wheeler")
+        },
+        readOnly = true,
+    ) { args ->
+        val toId = args.optString("to").trim()
+        require(toId.isNotEmpty()) { "to is empty" }
+        val fromId = args.optString("from").trim().ifEmpty { null }
+        val kindKey = args.optString("kind").trim().lowercase(Locale.ROOT)
+        val asked = if (kindKey.isEmpty()) null else StopKind.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == kindKey }
+            ?: throw IllegalArgumentException("kind must be food, fuel, toilet or stay")
+        val modeKey = args.optString("mode").trim().lowercase(Locale.ROOT).ifEmpty { "car" }
+        val mode = TravelMode.entries.firstOrNull { it.key == modeKey && it != TravelMode.WALK }
+            ?: throw IllegalArgumentException("mode must be car or two_wheeler")
+        if (io.github.amandhakar.pinpoint.BuildConfig.MAPS_API_KEY.isEmpty()) {
+            return@AgentTool ToolResult.error("This Pinpoint build has no Maps key, so it can't look for stops.")
+        }
+        val prefs = getSharedPreferences(APP_PREFS, android.content.Context.MODE_PRIVATE)
+        val apiMode = MeetupRoutes.apiMode(mode, prefs.getBoolean(KEY_EXACT_TWO_WHEELER, false))
+
+        val (from, dest) = coroutineScope {
+            val startJob = async {
+                if (fromId != null) {
+                    when (val t = resolveTarget(fromId, null, STOP_STEP_MS)) {
+                        is Target.Found -> t.point
+                        is Target.Problem -> throw IllegalArgumentException("from: " + t.message)
+                    }
+                } else {
+                    currentLocation(STOP_LOCATION_WAIT_MS).location.let { Point(it.latitude, it.longitude) }
+                }
+            }
+            val destJob = async { resolveTarget(toId, null, STOP_STEP_MS) }
+            startJob.await() to destJob.await()
+        }
+        val to = when (dest) {
+            is Target.Found -> dest.point
+            is Target.Problem -> return@AgentTool ToolResult.error(dest.message)
+        }
+
+        // Kept for a while, so asking for another kind on the same trip doesn't pay for the route again.
+        val now = System.currentTimeMillis()
+        val routeKey = String.format(Locale.ROOT, "%.4f,%.4f|%.4f,%.4f|%s|%d", from.lat, from.lng, to.lat, to.lng, apiMode, now / 1_800_000)
+        val route = stopRoutes[routeKey] ?: run {
+            if (!spend(KEY_ROUTES_QUOTA, DailyQuota.ROUTES_PER_DAY)) {
+                return@AgentTool ToolResult.error("Pinpoint has used today's route lookups. It starts again tomorrow.")
+            }
+            val found = withTimeoutOrNull(STOP_STEP_MS) {
+                suspendCancellableCoroutine<PlanRoute?> { cont ->
+                    places.routes(listOf(from), to, apiMode, timed = true) { routes, _ ->
+                        if (cont.isActive) cont.resume(routes?.firstOrNull())
+                    }
+                }
+            } ?: return@AgentTool ToolResult.error("No route found just now. Check the phone's internet and try again.")
+            if (stopRoutes.size >= 10) stopRoutes.clear()
+            stopRoutes[routeKey] = found
+            found
+        }
+        val times = RouteTimes.of(route)
+            ?: return@AgentTool ToolResult.error("Google didn't give enough about this route to search along it.")
+
+        val departMinute = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+        val suggested = StopPlans.suggest(route.seconds, departMinute)
+        val plan = when {
+            asked == null -> suggested ?: StopPlans.forKind(StopKind.FOOD, route.seconds, departMinute)
+            suggested?.kind == asked -> suggested
+            else -> StopPlans.forKind(asked, route.seconds, departMinute)
+        }
+        if (plan.kind == StopKind.STAY && !StopPlans.isLong(route.seconds)) {
+            return@AgentTool ToolResult.error(
+                "Stays are only offered on drives of ${StopPlans.LONG_TRIP / 3600} hours or more; this one is " +
+                    "${RouteEta.durationText(route.seconds)}.",
+            )
+        }
+        if (!spend(KEY_STOPS_QUOTA, DailyQuota.STOP_SEARCHES_PER_DAY)) {
+            return@AgentTool ToolResult.error("Pinpoint has used today's ${DailyQuota.STOP_SEARCHES_PER_DAY} stop searches. It starts again tomorrow.")
+        }
+        val options = withTimeoutOrNull(STOP_STEP_MS) {
+            suspendCancellableCoroutine<List<StopOption>?> { cont ->
+                places.alongRoute(plan.kind, times.around(plan.atSeconds), from, apiMode, Instant.ofEpochMilli(now)) {
+                    if (cont.isActive) cont.resume(it)
+                }
+            }
+        } ?: return@AgentTool ToolResult.error("Couldn't look for stops just now. Check the phone's internet and try again.")
+
+        val clock = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+        val list = JSONArray()
+        options.take(5).forEach { o ->
+            list.put(JSONObject()
+                .put("name", o.name)
+                .put("address", o.address ?: JSONObject.NULL)
+                .put("stop", "${o.point.lat},${o.point.lng}")
+                .put("place_id", o.placeId ?: JSONObject.NULL)
+                .put("rating", o.rating ?: JSONObject.NULL)
+                .put("ratings", o.ratings)
+                .put("distanceFromStart", o.toMeters?.let { RouteEta.distanceText(it) } ?: JSONObject.NULL)
+                .put("minutesFromStart", RouteEta.minutes(o.toSeconds))
+                .put("arriveAround", clock.format(java.util.Date(now + o.toSeconds * 1000)))
+                .put("extraMinutes", RouteEta.minutes(o.extraSeconds)))
+        }
+        ToolResult.json(JSONObject()
+            .put("kind", plan.kind.name.lowercase(Locale.ROOT))
+            .put("meal", plan.meal?.name?.lowercase(Locale.ROOT) ?: JSONObject.NULL)
+            .put("trip", JSONObject()
+                .put("duration", RouteEta.durationText(route.seconds))
+                .put("distance", RouteEta.distanceText(route.meters)))
+            .put("stops", list)
+            .put("note", if (list.length() > 0) "Places and times from Google, leaving now, without live traffic."
+                else "Nothing found along this part of the route. Another kind may find something (petrol pumps often have toilets)."))
     }
 
     private val landmarkFor = AgentTool(
@@ -529,11 +702,14 @@ class PinpointAgentTools : AgentToolService() {
         name = "start_navigation",
         title = "Start navigation",
         description = "Gets turn-by-turn navigation ready in Pinpoint to a place, and shows a notification on the phone; " +
-            "guidance starts when the user taps it. Give place_id from search_place (or \"lat,lng\"), and a name.",
+            "guidance starts when the user taps it. Give place_id from search_place (or \"lat,lng\"), and a name. " +
+            "stops adds up to $MAX_STOPS places to go through on the way, from find_stops or search_place.",
         inputSchema = schema {
             string("place_id", "A place_id from search_place or list_saved_places, or \"lat,lng\"", required = true)
             string("name", "What to call the destination, such as the place's name")
             string("mode", "car (default), two_wheeler or walk")
+            string("stops", "Optional stops on the way, in order, up to $MAX_STOPS: each a place_id or \"lat,lng\", separated by \";\"")
+            string("stop_names", "The stops' names in the same order, separated by \";\"")
         },
         readOnly = false,
     ) { args ->
@@ -551,6 +727,18 @@ class PinpointAgentTools : AgentToolService() {
         val savedPlace = target.saved
         val title = name ?: savedPlace?.label ?: describe(point)?.name ?: "Dropped pin"
 
+        val stopIds = splitStops(args.optString("stops"))
+        require(stopIds.size <= MAX_STOPS) { "At most $MAX_STOPS stops" }
+        val stopNames = splitStops(args.optString("stop_names"))
+        val stops = stopIds.mapIndexed { i, stopId ->
+            val stop = when (val t = resolveTarget(stopId, stopNames.getOrNull(i), 15_000)) {
+                is Target.Found -> t
+                is Target.Problem -> return@AgentTool ToolResult.error("stops: " + t.message)
+            }
+            val label = stopNames.getOrNull(i)?.take(80) ?: stop.saved?.label ?: describe(stop.point)?.name ?: "Stop ${i + 1}"
+            label to stop.point
+        }
+
         val nm = getSystemService(NotificationManager::class.java)
         if (!nm.areNotificationsEnabled()) {
             return@AgentTool ToolResult.error("Pinpoint's notifications are off, so it can't offer the navigation.")
@@ -562,19 +750,26 @@ class PinpointAgentTools : AgentToolService() {
             .putExtra(MainActivity.EXTRA_LNG, point.lng)
             .putExtra(MainActivity.EXTRA_NAME, title)
             .putExtra(MainActivity.EXTRA_MODE, mode.key)
+            .putExtra(MainActivity.EXTRA_STOP_NAMES, stops.map { it.first }.toTypedArray())
+            .putExtra(MainActivity.EXTRA_STOP_LATS, stops.map { it.second.lat }.toDoubleArray())
+            .putExtra(MainActivity.EXTRA_STOP_LNGS, stops.map { it.second.lng }.toDoubleArray())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(this, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = getString(R.string.agent_nav_text, agentName(), getString(mode.label))
+        var text = getString(R.string.agent_nav_text, agentName(), getString(mode.label))
+        // The stops are named, so the user knows what they're starting.
+        if (stops.isNotEmpty()) text = getString(R.string.agent_nav_via, stops.joinToString(", ") { it.first }) + " " + text
         nm.notify(NOTIFY_NAV, NotificationCompat.Builder(this, CH_AGENT)
             .setSmallIcon(R.drawable.ic_navigation)
             .setContentTitle(getString(R.string.agent_nav_title, title))
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build())
         ToolResult.json(JSONObject()
             .put("ready", true)
+            .put("stops", JSONArray(stops.map { it.first }))
             .put("destination", title)
             .put("lat", point.lat)
             .put("lng", point.lng)
@@ -649,3 +844,8 @@ private const val LANDMARK_FIND_MS = 10_000L
 private const val APP_PREFS = "pinpoint"
 private const val KEY_EXACT_TWO_WHEELER = "meetup_exact_two_wheeler"
 private const val KEY_ROUTES_QUOTA = "quota_routes"
+private const val KEY_STOPS_QUOTA = "quota_stops"
+/** For find_stops: a short wait for the fix, then a route and a search, under the 20-second limit. */
+private const val STOP_LOCATION_WAIT_MS = 5_000L
+private const val STOP_STEP_MS = 6_000L
+private val stopRoutes = java.util.concurrent.ConcurrentHashMap<String, PlanRoute>()

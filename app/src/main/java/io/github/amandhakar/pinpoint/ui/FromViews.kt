@@ -95,13 +95,17 @@ internal fun FromSection(state: PinpointState, enabled: Boolean, actions: MapAct
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    preview.stopSeconds?.let { added ->
+                    preview.stopSeconds?.let { seconds ->
+                        val time = RouteEta.durationText(seconds)
+                        // Under 100 m extra isn't worth a figure.
+                        val far = preview.stopMeters?.takeIf { it >= 100 }
+                        val added = if (far == null) time else stringResource(R.string.stops_time_and_distance, time, RouteEta.distanceText(far))
                         Text(
                             pluralStringResource(
                                 R.plurals.stops_added,
                                 state.addedStops.size,
                                 state.addedStops.size,
-                                RouteEta.durationText(added),
+                                added,
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

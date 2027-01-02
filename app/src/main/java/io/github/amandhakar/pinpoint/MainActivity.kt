@@ -103,6 +103,7 @@ import io.github.amandhakar.pinpoint.places.StopKind
 import io.github.amandhakar.pinpoint.places.StopOption
 import io.github.amandhakar.pinpoint.places.StopPlan
 import io.github.amandhakar.pinpoint.places.StopPlans
+import io.github.amandhakar.pinpoint.places.MAX_STOPS
 import io.github.amandhakar.pinpoint.ui.StopCard
 import io.github.amandhakar.pinpoint.ui.StopSheetUi
 import io.github.amandhakar.pinpoint.nav.TravelMode
@@ -396,8 +397,19 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         chooseTravelMode(TravelMode.of(intent.getStringExtra(EXTRA_MODE)))
         val position = LatLng(lat, lng)
         dropPin(position, intent.getStringExtra(EXTRA_NAME))
+        // Stops the agent asked for, shown on the card too in case guidance can't start yet.
+        state.addedStops = agentStops(intent)
         map.moveTo(position, MY_LOCATION_ZOOM)
         startNavigation()
+    }
+
+    private fun agentStops(intent: Intent): List<StopOption> {
+        val lats = intent.getDoubleArrayExtra(EXTRA_STOP_LATS) ?: return emptyList()
+        val lngs = intent.getDoubleArrayExtra(EXTRA_STOP_LNGS) ?: return emptyList()
+        val names = intent.getStringArrayExtra(EXTRA_STOP_NAMES) ?: return emptyList()
+        return (0 until minOf(lats.size, lngs.size, names.size, MAX_STOPS)).map {
+            StopOption(names[it], null, Point(lats[it], lngs[it]), null, null, 0, toSeconds = 0, extraSeconds = 0)
+        }
     }
 
     override fun openAgentSettings() {
@@ -994,15 +1006,34 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.previewBusy = false
         state.previewProblem = null
         val stops = state.addedStops
-        val extra = if (stops.isEmpty()) null else (route.seconds - trip.route.seconds).coerceAtLeast(0)
-        state.preview = RoutePreview(route.seconds, route.meters, extra)
+        state.preview = if (stops.isEmpty()) {
+            RoutePreview(route.seconds, route.meters)
+        } else {
+            RoutePreview(
+                route.seconds,
+                route.meters,
+                stopSeconds = (route.seconds - trip.route.seconds).coerceAtLeast(0),
+                stopMeters = (route.meters - trip.route.meters).coerceAtLeast(0),
+                // A leg ends at each stop, then one more to the destination.
+                stopsAt = route.legMeters.takeIf { it.size == stops.size + 1 }
+                    ?.runningReduce { total, leg -> total + leg }?.dropLast(1).orEmpty(),
+            )
+        }
         val start = state.routeFrom?.let { MapMark("from", it.point.toLatLng(), it.name) }
         val marks = stops.mapIndexed { i, stop -> MapMark("via$i", stop.point.toLatLng(), stop.name) }
         map.setPreview(MapRoute("preview", route.points.map { it.toLatLng() }, YOUR_ROUTE_COLOR), start, marks)
-        map.showAll((route.points + from + to).map { it.toLatLng() })
+        previewShown = (route.points + from + to).map { it.toLatLng() }
+        map.showAll(previewShown)
         state.stopDepartMs = System.currentTimeMillis()
         state.stopsOffered = state.travelMode != TravelMode.WALK && trip.route.steps.isNotEmpty()
         suggestStop()
+    }
+
+    /** What the camera fits for the route preview on show. */
+    private var previewShown = emptyList<LatLng>()
+
+    override fun fitPreview() {
+        if (state.phase == NavPhase.IDLE && state.preview != null) map.showAll(previewShown)
     }
 
     // --- Stops along the previewed route -----------------------------------------------------
@@ -1376,6 +1407,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             secondsLeft = info.timeToFinalDestinationSeconds,
             metersLeft = info.distanceToFinalDestinationMeters,
             rerouting = info.navState == NavState.REROUTING || step == null || distance == null,
+            nextStopMeters = info.distanceToNextDestinationMeters,
         )
     }
 
@@ -2833,6 +2865,9 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val EXTRA_LNG = "lng"
         const val EXTRA_NAME = "name"
         const val EXTRA_MODE = "mode"
+        const val EXTRA_STOP_LATS = "stop_lats"
+        const val EXTRA_STOP_LNGS = "stop_lngs"
+        const val EXTRA_STOP_NAMES = "stop_names"
         private const val AGENT_NAV_DELAY_MS = 1_200L
 
         /** About a kilometre across on a phone: the destination with the 450 m around it where landmarks count. */
@@ -2848,7 +2883,6 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         const val KEY_ROUTES_QUOTA = "quota_routes"
         const val KEY_STOPS_QUOTA = "quota_stops"
         const val STOPS_FRESH_MS = 30 * 60_000L
-        const val MAX_STOPS = 3
 
         /** How long the travel mode must stay put before meetup routes are fetched for it. */
         const val MODE_SETTLE_MS = 700L

@@ -104,7 +104,9 @@ privacy, known limits) see **[PRODUCT.md](PRODUCT.md)**.
   save places (`save_place`), get travel time and distance (`route_eta`, no live traffic; it
   counts against Meetup's 60 routes a day), get the landmark and line to tell a driver
   (`landmark_for`), look up a place's rating, hours, phone, website and reviews (`place_details`),
-  get navigation ready, say where you are and text your location.
+  find food, fuel, toilets or a stay on the way (`find_stops`, counts against the 20 stop
+  searches a day), plan through stops (`route_eta` with `stops`), get navigation ready with or
+  without stops, say where you are and text your location.
 - **Place photos and details**: a known place's card (a tapped place on the map, a search result,
   a meetup spot or a place saved from one) shows its photos (tap for full screen) and rating, open
   now and closing time, with **More about this place** for the description, hours, phone, website,

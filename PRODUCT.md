@@ -28,6 +28,8 @@ location. It's installed from the private app store
 - Your location as a blue dot, with a re-centre button.
 - **Search** for a place, tap a named place on the map, or long-press anywhere to drop a pin.
   The pin card shows the name, address and distance.
+- Drag the card down to keep only the name, the time and **Start**, with the map in view; drag
+  up or tap the handle to bring it back.
 - **Start** gives turn-by-turn navigation in the chosen **travel mode**: Car, Two-wheeler or
   Walk (cycling is left out because Google doesn't route cycling in India).
 - **Spoken turns** say how far each turn is ("In 130 metres, turn left onto Road No. 2"), again
@@ -43,7 +45,8 @@ location. It's installed from the private app store
 
 ### Stops on the way
 - After **Preview route** (car or two-wheeler), one card suggests a stop for that drive, with
-  Google's rating and about how many minutes it adds: **Add stop**, **Others** or **No**.
+  Google's rating, how far from the start it is and about how many minutes it adds: **Add stop**,
+  **Others** or **No**. Added stops show their distance, and **Skip stop** shows how far the next is.
 - What it suggests: food when a mealtime falls in a drive of 45 minutes or more, a fuel and toilet
   break from 2 hours, and a stay only on drives of 6 hours or more that run into the night.
 - **Add a stop** lists places for Food, Fuel, Toilet and (on long drives) Stay. A kind is searched

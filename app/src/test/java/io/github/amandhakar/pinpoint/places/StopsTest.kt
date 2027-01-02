@@ -90,7 +90,9 @@ class StopsTest {
 
     private fun legs(to: Long, on: Long) = JSONObject().put(
         "legs",
-        JSONArray().put(JSONObject().put("duration", "${to}s")).put(JSONObject().put("duration", "${on}s")),
+        JSONArray()
+            .put(JSONObject().put("duration", "${to}s").put("distanceMeters", 23_000))
+            .put(JSONObject().put("duration", "${on}s")),
     )
 
     @Test
@@ -119,6 +121,7 @@ class StopsTest {
         assertEquals(listOf("Good", "Fine"), found.map { it.name })
         assertEquals(360L, found[0].extraSeconds)
         assertEquals(3600L, found[0].toSeconds)
+        assertEquals(23_000, found[0].toMeters)
     }
 
     @Test
@@ -129,6 +132,12 @@ class StopsTest {
             .put("routingSummaries", JSONArray().put(legs(3600, 1800)))
             .toString()
         assertTrue(StopSearch.parse(json, StopKind.FOOD, endSeconds = 5280, depart = depart).isNotEmpty())
+    }
+
+    @Test
+    fun severalStopsSplitOnSemicolons() {
+        assertEquals(listOf("17.4,78.3", "ChIJabc"), splitStops(" 17.4,78.3 ; ChIJabc;"))
+        assertTrue(splitStops("").isEmpty())
     }
 
     @Test

@@ -33,7 +33,15 @@ data class StopOption(
     val toSeconds: Long,
     /** How much longer the trip gets by going through it. */
     val extraSeconds: Long,
+    /** By road from the start of the trip to this place, when Google says. */
+    val toMeters: Int? = null,
 )
+
+/** "17.4,78.3; ChIJabc" as its parts. Agents give several stops this way. */
+fun splitStops(raw: String): List<String> = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** The most stops one trip takes. */
+const val MAX_STOPS = 3
 
 /** Which stop suits a drive, from how long it is and when it starts. */
 object StopPlans {
@@ -222,6 +230,7 @@ object StopSearch {
                 ratings = place.optInt("userRatingCount"),
                 toSeconds = to,
                 extraSeconds = extra.coerceAtLeast(0),
+                toMeters = legs.optJSONObject(0)?.optInt("distanceMeters", -1)?.takeIf { it >= 0 },
             )
         }.sortedByDescending(::score)
     }
