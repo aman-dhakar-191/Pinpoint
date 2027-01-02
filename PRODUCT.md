@@ -43,7 +43,8 @@ location. It's installed from the private app store
 
 ### Stops on the way
 - After **Preview route** (car or two-wheeler), one card suggests a stop for that drive, with
-  Google's rating and about how many minutes it adds: **Add stop**, **Others** or **No**.
+  Google's rating, how far from the start it is and about how many minutes it adds: **Add stop**,
+  **Others** or **No**. Added stops show their distance, and **Skip stop** shows how far the next is.
 - What it suggests: food when a mealtime falls in a drive of 45 minutes or more, a fuel and toilet
   break from 2 hours, and a stay only on drives of 6 hours or more that run into the night.
 - **Add a stop** lists places for Food, Fuel, Toilet and (on long drives) Stay. A kind is searched

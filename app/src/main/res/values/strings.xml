@@ -624,7 +624,10 @@
     <string name="stop_kind_toilet">Toilet</string>
     <string name="stop_kind_stay">Stay</string>
     <string name="stop_extra">about +%1$d min</string>
-    <string name="stop_rating_extra">%1$.1f rating · %2$s</string>
+    <string name="stop_rating">%1$.1f rating</string>
+    <string name="stop_from_start">%1$s from start</string>
+    <string name="stops_time_and_distance">%1$s and %2$s</string>
+    <string name="stop_skip_away">Skip stop · %1$s ahead</string>
     <string name="stop_facts_time">%1$s · around %2$s</string>
     <string name="stop_via">Via %1$s</string>
     <string name="stop_remove">Remove %1$s</string>

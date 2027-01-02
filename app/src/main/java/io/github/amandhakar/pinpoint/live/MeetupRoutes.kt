@@ -5,7 +5,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A road route from Google's Routes API. [steps] is only filled when asked for (see [MeetupRoutes.TIMED_FIELDS]). */
-data class PlanRoute(val seconds: Long, val meters: Int, val points: List<Point>, val steps: List<RouteStep> = emptyList())
+data class PlanRoute(
+    val seconds: Long,
+    val meters: Int,
+    val points: List<Point>,
+    val steps: List<RouteStep> = emptyList(),
+    /** Each leg's length in order: one more than the stops the route goes through. */
+    val legMeters: List<Int> = emptyList(),
+)
 
 /** One stretch of a route and how long it takes. */
 data class RouteStep(val seconds: Long, val points: List<Point>)
@@ -19,7 +26,7 @@ data class RouteStep(val seconds: Long, val points: List<Point>)
  */
 object MeetupRoutes {
     const val URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
-    const val FIELDS = "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline"
+    const val FIELDS = "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.distanceMeters"
 
     /** With each step's time and line, for finding stops along the way. */
     const val TIMED_FIELDS = "$FIELDS,routes.legs.steps.staticDuration,routes.legs.steps.polyline.encodedPolyline"
@@ -44,7 +51,12 @@ object MeetupRoutes {
         val seconds = route.optString("duration").removeSuffix("s").toDoubleOrNull()?.toLong() ?: return null
         val meters = route.optInt("distanceMeters", -1).takeIf { it >= 0 } ?: return null
         val line = route.optJSONObject("polyline")?.optString("encodedPolyline").orEmpty()
-        return PlanRoute(seconds, meters, RouteLine.decode(line), steps(route))
+        return PlanRoute(seconds, meters, RouteLine.decode(line), steps(route), legMeters(route))
+    }
+
+    private fun legMeters(route: JSONObject): List<Int> {
+        val legs = route.optJSONArray("legs") ?: return emptyList()
+        return (0 until legs.length()).map { legs.optJSONObject(it)?.optInt("distanceMeters") ?: 0 }
     }
 
     private fun steps(route: JSONObject): List<RouteStep> {

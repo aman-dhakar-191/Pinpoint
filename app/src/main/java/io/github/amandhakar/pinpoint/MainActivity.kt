@@ -994,8 +994,19 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.previewBusy = false
         state.previewProblem = null
         val stops = state.addedStops
-        val extra = if (stops.isEmpty()) null else (route.seconds - trip.route.seconds).coerceAtLeast(0)
-        state.preview = RoutePreview(route.seconds, route.meters, extra)
+        state.preview = if (stops.isEmpty()) {
+            RoutePreview(route.seconds, route.meters)
+        } else {
+            RoutePreview(
+                route.seconds,
+                route.meters,
+                stopSeconds = (route.seconds - trip.route.seconds).coerceAtLeast(0),
+                stopMeters = (route.meters - trip.route.meters).coerceAtLeast(0),
+                // A leg ends at each stop, then one more to the destination.
+                stopsAt = route.legMeters.takeIf { it.size == stops.size + 1 }
+                    ?.runningReduce { total, leg -> total + leg }?.dropLast(1).orEmpty(),
+            )
+        }
         val start = state.routeFrom?.let { MapMark("from", it.point.toLatLng(), it.name) }
         val marks = stops.mapIndexed { i, stop -> MapMark("via$i", stop.point.toLatLng(), stop.name) }
         map.setPreview(MapRoute("preview", route.points.map { it.toLatLng() }, YOUR_ROUTE_COLOR), start, marks)
@@ -1376,6 +1387,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             secondsLeft = info.timeToFinalDestinationSeconds,
             metersLeft = info.distanceToFinalDestinationMeters,
             rerouting = info.navState == NavState.REROUTING || step == null || distance == null,
+            nextStopMeters = info.distanceToNextDestinationMeters,
         )
     }
 

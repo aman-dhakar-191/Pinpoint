@@ -43,6 +43,8 @@ data class NavTurnUi(
     val secondsLeft: Int?,
     val metersLeft: Int?,
     val rerouting: Boolean = false,
+    /** Metres to the next stop or, past the last one, to the destination. */
+    val nextStopMeters: Int? = null,
 )
 
 /** The live location you're part of, as the screen shows it. */
@@ -372,10 +374,17 @@ class PinpointState {
 data class RouteStart(val name: String, val point: Point)
 
 /**
- * The road route's time and length from the chosen start to the pin. [stopSeconds] is what the
- * added stops add to it, or null with none.
+ * The road route's time and length from the chosen start to the pin. [stopSeconds] and
+ * [stopMeters] are what the added stops add to it, or null with none. [stopsAt] is how far along
+ * the route each added stop is, in order.
  */
-data class RoutePreview(val seconds: Long, val meters: Int, val stopSeconds: Long? = null)
+data class RoutePreview(
+    val seconds: Long,
+    val meters: Int,
+    val stopSeconds: Long? = null,
+    val stopMeters: Int? = null,
+    val stopsAt: List<Int> = emptyList(),
+)
 
 /** The one stop suggested on the route preview. */
 data class StopCard(val plan: StopPlan, val option: StopOption)

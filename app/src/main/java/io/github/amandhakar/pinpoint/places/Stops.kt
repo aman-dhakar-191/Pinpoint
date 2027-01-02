@@ -33,6 +33,8 @@ data class StopOption(
     val toSeconds: Long,
     /** How much longer the trip gets by going through it. */
     val extraSeconds: Long,
+    /** By road from the start of the trip to this place, when Google says. */
+    val toMeters: Int? = null,
 )
 
 /** Which stop suits a drive, from how long it is and when it starts. */
@@ -222,6 +224,7 @@ object StopSearch {
                 ratings = place.optInt("userRatingCount"),
                 toSeconds = to,
                 extraSeconds = extra.coerceAtLeast(0),
+                toMeters = legs.optJSONObject(0)?.optInt("distanceMeters", -1)?.takeIf { it >= 0 },
             )
         }.sortedByDescending(::score)
     }

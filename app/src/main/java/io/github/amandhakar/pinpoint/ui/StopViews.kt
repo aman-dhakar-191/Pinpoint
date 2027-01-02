@@ -48,17 +48,26 @@ import java.util.Date
 @Composable
 internal fun StopsSection(state: PinpointState, enabled: Boolean, actions: MapActions) {
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        state.addedStops.forEach { stop ->
+        state.addedStops.forEachIndexed { index, stop ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Place, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.tertiary)
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    stringResource(R.string.stop_via, stop.name),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.stop_via, stop.name),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // From the route through the stops, so it follows their order and the travel mode.
+                    state.preview?.stopsAt?.getOrNull(index)?.let {
+                        Text(
+                            stringResource(R.string.stop_from_start, RouteEta.distanceText(it)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 IconButton(onClick = { actions.removeStop(stop) }, enabled = enabled) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.stop_remove, stop.name))
                 }
@@ -177,12 +186,13 @@ private fun Busy(text: String) {
     }
 }
 
-/** "4.4 rating · about +4 min", or without the rating when Google has none. */
+/** "4.4 rating · 23 km from start · about +4 min", leaving out what Google didn't say. */
 @Composable
 private fun facts(option: StopOption): String {
+    val rating = option.rating?.let { stringResource(R.string.stop_rating, it) }
+    val distance = option.toMeters?.let { stringResource(R.string.stop_from_start, RouteEta.distanceText(it)) }
     val extra = stringResource(R.string.stop_extra, RouteEta.minutes(option.extraSeconds))
-    val rating = option.rating ?: return extra
-    return stringResource(R.string.stop_rating_extra, rating, extra)
+    return listOfNotNull(rating, distance, extra).joinToString(" · ")
 }
 
 @Composable

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.pinpoint.R
 import io.github.amandhakar.pinpoint.live.LiveGoal
+import io.github.amandhakar.pinpoint.live.RouteEta
 
 /** How long after End the navigation actually stops, for Undo. */
 const val END_UNDO_MS = 5_000L
@@ -72,7 +73,11 @@ fun NavControls(state: PinpointState, actions: MapActions, liveActions: LiveActi
         if (state.navStops > 0) {
             // Without this a stop you drive past would keep pulling the route back to it.
             FilledTonalButton(onClick = actions::skipStop, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.stop_skip))
+                val away = state.navTurn?.nextStopMeters
+                Text(
+                    if (away == null) stringResource(R.string.stop_skip)
+                    else stringResource(R.string.stop_skip_away, RouteEta.distanceText(away)),
+                )
             }
         }
     }
