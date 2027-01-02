@@ -124,7 +124,11 @@ interface MapActions : PlaceDetailsActions {
     fun openStops()
     fun chooseStopKind(kind: StopKind)
     fun closeStops()
-    fun addStop(stop: StopOption)
+    /** Shows a stop on the map, without changing the route yet. */
+    fun previewStop(stop: StopOption)
+    /** "Add to route" for the stop being shown. */
+    fun confirmStop()
+    fun cancelStopPreview()
     fun removeStop(stop: StopOption)
 
     /** "No" to the suggested stop. */
@@ -137,7 +141,6 @@ interface MapActions : PlaceDetailsActions {
     fun showNavSearch()
     fun navSearchChanged(query: String)
     fun pickNavPlace(place: Place)
-    fun addNavStop(stop: StopOption)
 
     /** While navigating: leave out the next stop. */
     fun skipStop()
@@ -252,6 +255,7 @@ fun MapOverlay(
     }
     BackHandler(enabled = state.driverMarking) { actions.cancelMarkLandmark() }
     BackHandler(enabled = picking) { meetupActions.cancelFriendPick() }
+    BackHandler(enabled = state.stopPreview != null) { actions.cancelStopPreview() }
 
     val topHeight = remember { intArrayOf(0) }
     val bottomHeight = remember { intArrayOf(0) }
@@ -314,6 +318,14 @@ fun MapOverlay(
                 exit = fadeOut(),
             ) { SearchPanel(state, actions) }
 
+            if (guiding) {
+                state.stopPreview?.let {
+                    Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)) {
+                        StopPreviewCard(it, actions)
+                    }
+                }
+            }
+
             if (state.searching || guiding) {
                 SnackbarHost(
                     snackbar,
@@ -371,6 +383,11 @@ private fun BottomArea(
     picking: Boolean,
 ) {
     if (!hasMapsKey) return
+    // A stop being shown takes the card's place, so the map has room for it.
+    state.stopPreview?.let {
+        Box(Modifier.navigationBarsPadding().padding(12.dp)) { StopPreviewCard(it, actions) }
+        return
+    }
     val pin = state.pin
     val mode = when {
         state.driverMarking || picking -> BottomMode.NONE

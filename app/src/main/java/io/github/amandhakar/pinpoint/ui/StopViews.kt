@@ -116,9 +116,51 @@ private fun SuggestionCard(card: StopCard, state: PinpointState, enabled: Boolea
             Text(option.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(facts(option), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { actions.addStop(option) }, enabled = enabled) { Text(stringResource(R.string.stop_add)) }
+                Button(onClick = { actions.previewStop(option) }, enabled = enabled) { Text(stringResource(R.string.stop_show_on_map)) }
                 TextButton(onClick = actions::openStops, enabled = enabled) { Text(stringResource(R.string.stop_others)) }
                 TextButton(onClick = actions::dismissStop, enabled = enabled) { Text(stringResource(R.string.stop_no)) }
+            }
+        }
+    }
+}
+
+/** The stop shown on the map: what it adds, and the choice to add it. Big targets, for a halt. */
+@Composable
+internal fun StopPreviewCard(preview: StopPreviewUi, actions: MapActions) {
+    val option = preview.option
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(option.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            option.toMeters?.let {
+                Text(stringResource(R.string.stop_ahead, RouteEta.distanceText(it)), style = MaterialTheme.typography.bodyMedium)
+            }
+            val seconds = preview.extraSeconds
+            val meters = preview.extraMeters
+            when {
+                preview.busy -> Busy(stringResource(R.string.stop_detour_checking))
+                seconds != null && meters != null -> Text(
+                    stringResource(R.string.stop_detour, RouteEta.minutes(seconds), RouteEta.distanceText(meters)),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                // The route through it couldn't be worked out; Google's own figure, if the list had one.
+                option.extraSeconds > 0 -> Text(
+                    stringResource(R.string.stop_extra, RouteEta.minutes(option.extraSeconds)),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(onClick = actions::cancelStopPreview, modifier = Modifier.weight(1f).heightIn(min = 64.dp)) {
+                    Text(stringResource(R.string.cancel), style = MaterialTheme.typography.titleMedium)
+                }
+                Button(onClick = actions::confirmStop, modifier = Modifier.weight(2f).heightIn(min = 64.dp)) {
+                    Text(stringResource(R.string.stop_add_to_route), style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }
@@ -165,7 +207,7 @@ internal fun StopSheet(sheet: StopSheetUi, state: PinpointState, actions: MapAct
                                     )
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                FilledTonalButton(onClick = { actions.addStop(option) }) { Text(stringResource(R.string.stop_add_short)) }
+                                FilledTonalButton(onClick = { actions.previewStop(option) }) { Text(stringResource(R.string.stop_show)) }
                             }
                         }
                         Text(
@@ -269,7 +311,7 @@ private fun NavResults(sheet: NavStopUi, actions: MapActions) {
                 Text(stringResource(R.string.stops_pumps_for_toilets), style = MaterialTheme.typography.bodySmall)
             }
             sheet.options.take(4).forEach { option ->
-                BigRow(option.name, facts(option, R.string.stop_ahead)) { actions.addNavStop(option) }
+                BigRow(option.name, facts(option, R.string.stop_ahead)) { actions.previewStop(option) }
             }
             Text(
                 stringResource(R.string.stops_from_google),
