@@ -52,6 +52,9 @@ location. It's installed from the private app store
 - **Add a stop** lists places for Food, Fuel, Toilet and (on long drives) Stay. A kind is searched
   only when you pick it. Up to 3 stops; the preview and turn-by-turn go through them in order, and
   **Skip stop** leaves the next one out while navigating.
+- While navigating, **+ Stop** offers Food, Fuel, Toilets or Search. A pick is added to the trip,
+  which reroutes from where you are and carries on to the destination. It isn't offered while
+  following friends.
 - Capped at 20 stop searches a day on each phone.
 
 ### Tell the driver

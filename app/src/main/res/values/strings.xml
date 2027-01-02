@@ -635,6 +635,14 @@
     <string name="stop_skip">Skip stop</string>
     <string name="stop_reached">Reached %1$s. Carrying on.</string>
     <string name="stop_skipped">Skipped %1$s.</string>
+    <string name="stop_nav_button">Stop</string>
+    <string name="stop_choice_search">Search</string>
+    <string name="stop_kind_toilets">Toilets</string>
+    <string name="stop_ahead">%1$s ahead</string>
+    <string name="stop_added_rerouting">Added %1$s. New route.</string>
+    <string name="stop_full">You have %1$d stops already. Skip one first.</string>
+    <string name="stop_back">Back</string>
+    <string name="stops_none_ahead">Nothing found just ahead.</string>
     <string name="stops_looking">Looking along your route…</string>
     <string name="stops_none">Nothing found along this part of the route.</string>
     <string name="stops_pumps_for_toilets">No public toilets listed here. These are petrol pumps, which often have one.</string>

@@ -277,6 +277,10 @@ class PinpointState {
     var stopDepartMs by mutableStateOf(0L)
     /** Stops still ahead while navigating. */
     var navStops by mutableStateOf(0)
+    /** "+ Stop" shows while navigating to a fixed place, not while following friends. */
+    var canAddStop by mutableStateOf(false)
+    /** The "+ Stop" sheet, while it's open. */
+    var navStop by mutableStateOf<NavStopUi?>(null)
 
     // Search
     var searching by mutableStateOf(false)
@@ -369,6 +373,18 @@ class PinpointState {
         if (message?.id == id) message = null
     }
 }
+
+/** "+ Stop" while navigating: four choices, then places ahead or a search. */
+data class NavStopUi(
+    val kind: StopKind? = null,
+    val searching: Boolean = false,
+    val query: String = "",
+    val busy: Boolean = false,
+    val options: List<StopOption> = emptyList(),
+    val places: List<Place> = emptyList(),
+    @StringRes val problem: Int? = null,
+    val pumpsForToilets: Boolean = false,
+)
 
 /** A start for the route preview other than My location. */
 data class RouteStart(val name: String, val point: Point)

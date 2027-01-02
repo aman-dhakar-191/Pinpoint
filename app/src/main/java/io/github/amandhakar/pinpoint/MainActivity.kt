@@ -128,7 +128,9 @@ import io.github.amandhakar.pinpoint.ui.Regroup
 import io.github.amandhakar.pinpoint.ui.SpotUi
 import io.github.amandhakar.pinpoint.ui.StopUi
 import io.github.amandhakar.pinpoint.ui.MapOverlay
+import io.github.amandhakar.pinpoint.ui.NavAddStop
 import io.github.amandhakar.pinpoint.ui.NavControls
+import io.github.amandhakar.pinpoint.ui.NavStopUi
 import io.github.amandhakar.pinpoint.ui.END_UNDO_MS
 import io.github.amandhakar.pinpoint.ui.NavPhase
 import io.github.amandhakar.pinpoint.ui.PinpointMap
@@ -1126,6 +1128,158 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun skipStop() = guide.skipStop()
 
+    // --- Adding a stop while navigating --------------------------------------------------------
+
+    private var navStopRequest = 0
+    /** Seconds from where the search started to each stop that was then ahead. */
+    private var aheadSeconds = emptyMap<LatLng, Long>()
+
+    override fun openNavStop() {
+        if (state.phase != NavPhase.GUIDING || !state.canAddStop) return
+        state.navStop = NavStopUi()
+    }
+
+    override fun closeNavStop() {
+        navStopRequest++
+        handler.removeCallbacks(runNavSearch)
+        aheadSeconds = emptyMap()
+        state.navStop = null
+    }
+
+    override fun showNavSearch() {
+        navStopRequest++
+        state.navStop = NavStopUi(searching = true)
+    }
+
+    override fun chooseNavStopKind(kind: StopKind?) {
+        val request = ++navStopRequest
+        handler.removeCallbacks(runNavSearch)
+        if (kind == null) {
+            state.navStop = NavStopUi()
+            return
+        }
+        val destination = heading ?: return
+        val me = myPoint()
+        if (me == null) {
+            state.navStop = NavStopUi(kind, problem = R.string.nav_error_location_unknown)
+            return
+        }
+        state.navStop = NavStopUi(kind, busy = true)
+        val apiMode = MeetupRoutes.apiMode(state.travelMode, state.meetupExactTwoWheeler)
+        val ahead = guide.pendingStops
+        val via = ahead.map { Point(it.position.latitude, it.position.longitude) }
+        val to = destination.second
+        // About 110 m, so asking again at a halt doesn't pay for the same route twice.
+        val key = String.format(Locale.ROOT, "ride|%.3f,%.3f|%.5f,%.5f|%s", me.lat, me.lng, to.lat, to.lng, apiMode) +
+            via.joinToString("") { "|${it.lat},${it.lng}" }
+        rideRoute(key, me, to, apiMode, via) { route, problem ->
+            if (request != navStopRequest) return@rideRoute
+            if (route == null) {
+                state.navStop = NavStopUi(kind, problem = problem)
+                return@rideRoute
+            }
+            aheadSeconds = if (route.legSeconds.size == ahead.size + 1) {
+                ahead.map { it.position }.zip(route.legSeconds.runningReduce { total, leg -> total + leg }).toMap()
+            } else {
+                emptyMap()
+            }
+            findAhead(kind, key, me, apiMode, route) { found, searchProblem ->
+                if (request != navStopRequest) return@findAhead
+                if (kind == StopKind.TOILET && found?.isEmpty() == true) {
+                    findAhead(StopKind.FUEL, key, me, apiMode, route) { pumps, pumpProblem ->
+                        if (request == navStopRequest) {
+                            state.navStop = NavStopUi(kind, options = pumps.orEmpty(), problem = pumpProblem, pumpsForToilets = true)
+                        }
+                    }
+                } else {
+                    state.navStop = NavStopUi(kind, options = found.orEmpty(), problem = searchProblem)
+                }
+            }
+        }
+    }
+
+    /** The road still to ride, with its times, from the cache or one paid request. */
+    private fun rideRoute(key: String, from: Point, to: Point, apiMode: String, via: List<Point>, onResult: (PlanRoute?, Int?) -> Unit) {
+        routeCache[key]?.firstOrNull()?.let { return onResult(it, null) }
+        if (!spendQuota(KEY_ROUTES_QUOTA, 1, DailyQuota.ROUTES_PER_DAY)) return onResult(null, R.string.meetup_routes_limit)
+        search.routes(listOf(from), to, apiMode, via, timed = true) { routes, off ->
+            val route = routes?.firstOrNull()
+            if (route != null) routeCache[key] = listOf(route)
+            onResult(route, if (route != null) null else if (off) R.string.from_routes_off else R.string.from_route_failed)
+        }
+    }
+
+    /** Places in the next half hour of road (an hour for food), fuel and toilets nearest first. */
+    private fun findAhead(
+        kind: StopKind,
+        routeKey: String,
+        from: Point,
+        apiMode: String,
+        route: PlanRoute,
+        onResult: (List<StopOption>?, Int?) -> Unit,
+    ) {
+        val now = System.currentTimeMillis()
+        val key = "$routeKey|$kind|${now / STOPS_FRESH_MS}"
+        stopCache[key]?.let { return onResult(it, null) }
+        val reach = if (kind == StopKind.FOOD) 60 * 60L else 30 * 60L
+        val slice = RouteTimes.of(route)?.slice(0, reach) ?: return onResult(null, R.string.stops_failed)
+        if (!spendQuota(KEY_STOPS_QUOTA, 1, DailyQuota.STOP_SEARCHES_PER_DAY)) return onResult(null, R.string.stops_limit)
+        search.alongRoute(kind, slice, from, apiMode, Instant.ofEpochMilli(now)) { found ->
+            val ordered = if (kind == StopKind.FOOD) found else found?.sortedBy { it.toSeconds + 2 * it.extraSeconds }
+            if (ordered != null) stopCache[key] = ordered
+            onResult(ordered, if (ordered == null) R.string.stops_failed else null)
+        }
+    }
+
+    private val runNavSearch = Runnable {
+        val query = state.navStop?.query?.trim() ?: return@Runnable
+        val request = navStopRequest
+        search.search(query, myPoint()) { results ->
+            val sheet = state.navStop
+            if (request != navStopRequest || sheet == null || sheet.query.trim() != query) return@search
+            state.navStop = sheet.copy(
+                busy = false,
+                places = results.orEmpty(),
+                problem = if (results == null) R.string.search_failed else null,
+            )
+        }
+    }
+
+    override fun navSearchChanged(query: String) {
+        val sheet = state.navStop ?: return
+        handler.removeCallbacks(runNavSearch)
+        val enough = query.trim().length >= 2
+        state.navStop = sheet.copy(query = query, busy = enough, problem = null, places = if (enough) sheet.places else emptyList())
+        if (enough) handler.postDelayed(runNavSearch, SEARCH_DELAY_MS)
+    }
+
+    override fun pickNavPlace(place: Place) {
+        val sheet = state.navStop ?: return
+        val request = navStopRequest
+        state.navStop = sheet.copy(busy = true)
+        search.resolve(place) { found ->
+            if (request != navStopRequest) return@resolve
+            val point = found?.point
+            if (point == null) {
+                state.navStop = sheet.copy(busy = false, problem = R.string.search_failed)
+            } else {
+                // Searched for by name, so it's where they want to go next.
+                addNavStop(StopOption(found.name, found.address, point, found.placeId, null, 0, toSeconds = 0, extraSeconds = 0))
+            }
+        }
+    }
+
+    override fun addNavStop(stop: StopOption) {
+        val destination = heading ?: return closeNavStop()
+        val ahead = guide.pendingStops
+        if (state.phase != NavPhase.GUIDING || ahead.size >= MAX_STOPS) return closeNavStop()
+        // Before the first stop that lies further down the road.
+        val later = ahead.indexOfFirst { (aheadSeconds[it.position] ?: Long.MAX_VALUE) > stop.toSeconds }
+        val stops = ahead.toMutableList().apply { add(if (later < 0) size else later, NavStop(stop.point.toLatLng(), stop.name)) }
+        closeNavStop()
+        guide.changeStops(destination.second.toLatLng(), destination.first, stops, added = stop.name)
+    }
+
     private fun previewFailed(@StringRes problem: Int) {
         showNoPreview()
         state.previewBusy = false
@@ -1377,6 +1531,11 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
             setContent { PinpointTheme { NavControls(state, this@MainActivity, this@MainActivity) } }
         }
         navigationView.setCustomControl(controls, CustomControlPosition.BOTTOM_START_BELOW)
+        val addStop = ComposeView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setContent { PinpointTheme { NavAddStop(state, this@MainActivity) } }
+        }
+        navigationView.setCustomControl(addStop, CustomControlPosition.BOTTOM_END_BELOW)
     }
 
     override fun toggleNavMute() {
@@ -1443,6 +1602,12 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onRouteChanged() = publishPlan()
 
+    override fun onStopAdded(title: String) {
+        state.navStops = guide.stopsLeft
+        state.say(R.string.stop_added_rerouting, title)
+        publishPlan(force = true)
+    }
+
     override fun onStopPassed(title: String, reached: Boolean) {
         state.navStops = guide.stopsLeft
         state.say(if (reached) R.string.stop_reached else R.string.stop_skipped, title)
@@ -1453,6 +1618,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.phase = NavPhase.GUIDING
         state.arrived = false
         state.navStops = guide.stopsLeft
+        state.canAddStop = state.liveGoal == null && heading != null
+        closeNavStop()
         spotFromMeetup = null
         padMap()
         clearMeetupRoutes()
@@ -1490,12 +1657,15 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         throttle.reset()
         state.phase = NavPhase.IDLE
         state.navStops = 0
+        state.canAddStop = false
+        closeNavStop()
         padMap()
         publishPlan(force = true)
         clearPin()
         keepNavigating()
         state.groupOpen = false
         navigationView.setCustomControl(null, CustomControlPosition.BOTTOM_START_BELOW)
+        navigationView.setCustomControl(null, CustomControlPosition.BOTTOM_END_BELOW)
         map.leaveGuidance()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         state.navArrived = arrived
