@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.libraries.navigation.CustomControlPosition
 import com.google.android.libraries.navigation.NavigationView
@@ -1602,13 +1603,37 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
 
     override fun onRouteChanged() = publishPlan()
 
+    /**
+     * Marks each stop still ahead in orange, as on the preview, and the destination in red. With
+     * no stops the Navigation SDK's own destination marker does.
+     */
+    private fun markStops() {
+        val destination = heading
+        if (!guide.marksOwnStops || destination == null) {
+            map.setNavMarks(emptyList())
+            return
+        }
+        val stops = guide.pendingStops.mapIndexed { index, stop ->
+            MapMark(
+                "stop ${stop.position.latitude},${stop.position.longitude} $index",
+                stop.position,
+                getString(R.string.stop_mark, stop.title),
+                hue = BitmapDescriptorFactory.HUE_ORANGE,
+            )
+        }
+        val end = MapMark("destination", destination.second.toLatLng(), destination.first)
+        map.setNavMarks(stops + end, label = stops.firstOrNull()?.id)
+    }
+
     override fun onStopAdded(title: String) {
+        markStops()
         state.navStops = guide.stopsLeft
         state.say(R.string.stop_added_rerouting, title)
         publishPlan(force = true)
     }
 
     override fun onStopPassed(title: String, reached: Boolean) {
+        markStops()
         state.navStops = guide.stopsLeft
         state.say(if (reached) R.string.stop_reached else R.string.stop_skipped, title)
         publishPlan(force = true)
@@ -1624,6 +1649,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         padMap()
         clearMeetupRoutes()
         clearPreview()
+        markStops()
         publishPlan(force = true)
         // Remembered, so a rebuilt screen goes on following the same person.
         prefs.edit().putString(KEY_LIVE_GOAL, state.liveGoal?.name).putString(KEY_FOLLOWING, following).apply()
@@ -1658,6 +1684,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
         state.phase = NavPhase.IDLE
         state.navStops = 0
         state.canAddStop = false
+        map.setNavMarks(emptyList())
         closeNavStop()
         padMap()
         publishPlan(force = true)
