@@ -48,11 +48,11 @@ location. It's installed from the private app store
   Google's rating, how far from the start it is and about how many minutes it adds: **Add stop**,
   **Others** or **No**. Added stops show their distance, and **Skip stop** shows how far the next is.
 - What it suggests: food when a mealtime falls in a drive of 45 minutes or more, a fuel and toilet
-  break from 2 hours, and a stay only on drives of 6 hours or more that run into the night.
-- **Add a stop** lists places for Food, Fuel, Toilet and (on long drives) Stay. A kind is searched
+  break from 2 hours (riders get a chai break from 90 minutes), and a stay only on drives of 6 hours or more that run into the night.
+- **Add a stop** lists places for Food, Chai, Fuel, Toilet and (on long drives) Stay. A kind is searched
   only when you pick it. Up to 3 stops; the preview and turn-by-turn go through them in order, and
   **Skip stop** leaves the next one out while navigating.
-- While navigating, **+ Stop** offers Food, Fuel, Toilets or Search. A pick is added to the trip,
+- While navigating, **+ Stop** offers Food, Chai, Fuel, Toilets or Search. A pick is added to the trip,
   which reroutes from where you are and carries on to the destination. It isn't offered while
   following friends.
 - Capped at 20 stop searches a day on each phone.

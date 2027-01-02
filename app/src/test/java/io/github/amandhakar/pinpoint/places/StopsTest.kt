@@ -36,6 +36,21 @@ class StopsTest {
     }
 
     @Test
+    fun ridersGetAChaiBreakFromNinetyMinutes() {
+        assertEquals(StopPlan(StopKind.CHAI, 45 * 60L), StopPlans.suggest(90 * 60L, at(15), twoWheeler = true))
+        assertEquals(StopPlan(StopKind.CHAI, 75 * 60L), StopPlans.suggest(3 * hour, at(15), twoWheeler = true))
+        assertNull(StopPlans.suggest(80 * 60L, at(15), twoWheeler = true))
+        // A mealtime on the way still comes first.
+        assertEquals(StopKind.FOOD, StopPlans.suggest(3 * hour, at(11, 30), twoWheeler = true)?.kind)
+    }
+
+    @Test
+    fun chaiSearchesWithoutAPlaceType() {
+        val body = JSONObject(StopSearch.body(StopKind.CHAI, RouteTimes.Slice(listOf(b, c), hour), a, "TWO_WHEELER"))
+        assertTrue(!body.has("includedType") && !body.has("strictTypeFiltering"))
+    }
+
+    @Test
     fun staysAreOnlyForLongDrivesIntoTheNight() {
         assertEquals(StopPlan(StopKind.STAY, 5 * hour), StopPlans.suggest(8 * hour, at(16)))
         assertEquals(StopPlan(StopKind.STAY, hour), StopPlans.suggest(7 * hour, at(23)))

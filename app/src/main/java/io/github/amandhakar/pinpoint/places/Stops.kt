@@ -9,8 +9,10 @@ import kotlin.math.cos
 import kotlin.math.hypot
 
 /** A kind of stop on the way: what to search for, and how far out of the way it may be. */
-enum class StopKind(val query: String, val type: String, val strictType: Boolean, val maxExtraSeconds: Long) {
+enum class StopKind(val query: String, val type: String?, val strictType: Boolean, val maxExtraSeconds: Long) {
     FOOD("restaurant", "restaurant", false, 20 * 60L),
+    // No type: roadside tea stalls are listed as cafes, tea houses, shops or nothing at all.
+    CHAI("chai tea stall", null, false, 10 * 60L),
     FUEL("petrol pump", "gas_station", true, 15 * 60L),
     TOILET("public toilet", "public_bathroom", true, 15 * 60L),
     STAY("hotel", "lodging", false, 40 * 60L),
@@ -51,6 +53,10 @@ object StopPlans {
     /** A drive with no mealtime in it suggests a fuel and toilet break from here. */
     const val BREAK_FROM = 2 * 3600L
 
+    /** A two-wheeler ride this long suggests a chai break, about [CHAI_AT] in or halfway. */
+    const val CHAI_FROM = 90 * 60L
+    const val CHAI_AT = 75 * 60L
+
     /** Stays are offered only from here. */
     const val LONG_TRIP = 6 * 3600L
 
@@ -70,21 +76,26 @@ object StopPlans {
 
     /**
      * The one stop worth suggesting unasked for a drive of [seconds] starting at [departMinute]
-     * (minutes past midnight), or null.
+     * (minutes past midnight), or null. Riders ([twoWheeler]) get a chai break sooner than others
+     * get a fuel one.
      */
-    fun suggest(seconds: Long, departMinute: Int): StopPlan? {
+    fun suggest(seconds: Long, departMinute: Int, twoWheeler: Boolean = false): StopPlan? {
         if (seconds < SUGGEST_FROM) return null
         stayAt(seconds, departMinute)?.let { return StopPlan(StopKind.STAY, it) }
         meal(seconds, departMinute)?.let { return it }
+        if (twoWheeler && seconds >= CHAI_FROM) return StopPlan(StopKind.CHAI, chaiAt(seconds))
         return if (seconds >= BREAK_FROM) StopPlan(StopKind.FUEL, breakAt(seconds)) else null
     }
 
     /** Where along the drive to look for [kind], when someone asks for it. */
     fun forKind(kind: StopKind, seconds: Long, departMinute: Int): StopPlan = when (kind) {
         StopKind.FOOD -> meal(seconds, departMinute) ?: StopPlan(kind, seconds / 2)
+        StopKind.CHAI -> StopPlan(kind, chaiAt(seconds))
         StopKind.FUEL, StopKind.TOILET -> StopPlan(kind, breakAt(seconds))
         StopKind.STAY -> StopPlan(kind, stayAt(seconds, departMinute) ?: (seconds * 3 / 4))
     }
+
+    private fun chaiAt(seconds: Long): Long = minOf(CHAI_AT, seconds / 2)
 
     private fun breakAt(seconds: Long): Long = minOf(BREAK_FROM, seconds / 2)
 
@@ -187,8 +198,7 @@ object StopSearch {
         val line = RouteLine.encode(RouteLine.thin(slice.points, MAX_LINE_POINTS))
         return JSONObject()
             .put("textQuery", kind.query)
-            .put("includedType", kind.type)
-            .put("strictTypeFiltering", kind.strictType)
+            .apply { kind.type?.let { put("includedType", it).put("strictTypeFiltering", kind.strictType) } }
             .put("pageSize", 10)
             .put("searchAlongRouteParameters", JSONObject().put("polyline", JSONObject().put("encodedPolyline", line)))
             .put(
