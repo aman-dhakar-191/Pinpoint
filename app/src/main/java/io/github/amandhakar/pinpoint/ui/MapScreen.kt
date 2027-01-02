@@ -102,6 +102,8 @@ import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.Saved
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
+import io.github.amandhakar.pinpoint.places.StopKind
+import io.github.amandhakar.pinpoint.places.StopOption
 import kotlin.math.roundToInt
 
 /** Everything a press on the map screen can ask for. MainActivity does the work. */
@@ -111,6 +113,19 @@ interface MapActions : PlaceDetailsActions {
     fun hideLocationCard()
     fun recenter()
     fun startNavigation()
+
+    /** The list of places to stop at on the previewed route. */
+    fun openStops()
+    fun chooseStopKind(kind: StopKind)
+    fun closeStops()
+    fun addStop(stop: StopOption)
+    fun removeStop(stop: StopOption)
+
+    /** "No" to the suggested stop. */
+    fun dismissStop()
+
+    /** While navigating: leave out the next stop. */
+    fun skipStop()
 
     /** Gives up on the route Pinpoint is waiting for. */
     fun cancelRoute()
@@ -306,6 +321,7 @@ fun MapOverlay(
         if (state.groupOpen) state.live?.let { GroupSheet(it, state, liveActions) }
         LiveDialogs(state, liveActions)
         if (state.fromPicking && state.pin != null) FromSheet(state, actions)
+        if (state.pin != null) state.stopSheet?.let { StopSheet(it, state, actions) }
         if (state.meetupOpen) MeetupSheet(state, meetupActions)
         if (state.meetupAdding) AddMeetupFriendDialog(state, meetupActions)
     }
@@ -589,7 +605,10 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
             if (dragged < -threshold) open = true else if (dragged > threshold) open = false
         },
     )
-    val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) 0.36f else 0.16f).dp
+    // Stops take room above Start, so the details give some up.
+    val stopsShown = state.stopCard != null || state.addedStops.isNotEmpty()
+    val openShare = if (stopsShown) 0.2f else 0.36f
+    val middleMax = (LocalConfiguration.current.screenHeightDp * if (open) openShare else 0.16f).dp
     BottomSheetSurface {
         val toggleLabel = stringResource(if (open) R.string.pin_collapse else R.string.pin_expand)
         Box(
@@ -659,6 +678,7 @@ private fun PinCard(state: PinpointState, lat: Double, lng: Double, actions: Map
             }
         }
         TravelModeChips(state.travelMode, enabled = !routing, onSelect = actions::chooseTravelMode)
+        StopsSection(state, enabled = !routing, actions)
         Button(
             onClick = { if (routing) actions.cancelRoute() else actions.startNavigation() },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressShrink(),

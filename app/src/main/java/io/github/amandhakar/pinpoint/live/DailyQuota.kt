@@ -53,6 +53,12 @@ data class DailyQuota(val day: String, val used: Int) {
          */
         const val PLACE_PHOTOS_PER_DAY = 30
 
+        /**
+         * Searching for stops along a route bills as Text Search Enterprise + Atmosphere, 1,000 free
+         * a month. 20 a day is at most 620 a month a phone.
+         */
+        const val STOP_SEARCHES_PER_DAY = 20
+
         fun parse(text: String?): DailyQuota {
             val parts = text?.split('|') ?: return DailyQuota("", 0)
             return DailyQuota(parts.getOrElse(0) { "" }, parts.getOrNull(1)?.toIntOrNull() ?: 0)

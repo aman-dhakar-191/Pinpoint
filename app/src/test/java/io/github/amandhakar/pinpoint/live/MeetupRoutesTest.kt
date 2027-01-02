@@ -50,6 +50,24 @@ class MeetupRoutesTest {
     }
 
     @Test
+    fun stopsGoInAsIntermediates() {
+        assertFalse(JSONObject(MeetupRoutes.body(from, to, "DRIVE")).has("intermediates"))
+        val body = JSONObject(MeetupRoutes.body(from, to, "DRIVE", listOf(from)))
+        assertEquals(1, body.getJSONArray("intermediates").length())
+    }
+
+    @Test
+    fun parsesEachStepsTimeAndLine() {
+        val line = RouteLine.encode(listOf(from, to))
+        val step = JSONObject().put("staticDuration", "90s").put("polyline", JSONObject().put("encodedPolyline", line))
+        val leg = JSONObject().put("steps", org.json.JSONArray().put(step))
+        val route0 = JSONObject().put("distanceMeters", 5230).put("duration", "90s").put("legs", org.json.JSONArray().put(leg))
+        val route = MeetupRoutes.parse(JSONObject().put("routes", org.json.JSONArray().put(route0)).toString())!!
+        assertEquals(90L, route.steps.single().seconds)
+        assertEquals(2, route.steps.single().points.size)
+    }
+
+    @Test
     fun noRouteIsNull() {
         assertNull(MeetupRoutes.parse("{}"))
         assertNull(MeetupRoutes.parse("""{"routes":[]}"""))

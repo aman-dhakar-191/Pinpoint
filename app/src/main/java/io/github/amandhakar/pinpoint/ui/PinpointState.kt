@@ -16,6 +16,9 @@ import io.github.amandhakar.pinpoint.places.Place
 import io.github.amandhakar.pinpoint.places.PlaceDetails
 import io.github.amandhakar.pinpoint.places.SavedKind
 import io.github.amandhakar.pinpoint.places.SavedPlace
+import io.github.amandhakar.pinpoint.places.StopKind
+import io.github.amandhakar.pinpoint.places.StopOption
+import io.github.amandhakar.pinpoint.places.StopPlan
 import io.github.amandhakar.pinpoint.nav.TravelMode
 import io.github.amandhakar.pinpoint.nav.TurnKind
 
@@ -259,6 +262,20 @@ class PinpointState {
     var previewBusy by mutableStateOf(false)
     var previewProblem by mutableStateOf<Int?>(null)
 
+    // Stops along the previewed route
+    /** There's a route to search along, so "Add a stop" shows. */
+    var stopsOffered by mutableStateOf(false)
+    var addedStops by mutableStateOf<List<StopOption>>(emptyList())
+    var stopCard by mutableStateOf<StopCard?>(null)
+    var stopCardBusy by mutableStateOf(false)
+    /** "No" was pressed, so nothing more is suggested for this place. */
+    var stopDismissed by mutableStateOf(false)
+    var stopSheet by mutableStateOf<StopSheetUi?>(null)
+    /** When the preview was made, for the time you'd reach a stop. */
+    var stopDepartMs by mutableStateOf(0L)
+    /** Stops still ahead while navigating. */
+    var navStops by mutableStateOf(0)
+
     // Search
     var searching by mutableStateOf(false)
     var searchQuery by mutableStateOf("")
@@ -354,8 +371,25 @@ class PinpointState {
 /** A start for the route preview other than My location. */
 data class RouteStart(val name: String, val point: Point)
 
-/** The road route's time and length from the chosen start to the pin. */
-data class RoutePreview(val seconds: Long, val meters: Int)
+/**
+ * The road route's time and length from the chosen start to the pin. [stopSeconds] is what the
+ * added stops add to it, or null with none.
+ */
+data class RoutePreview(val seconds: Long, val meters: Int, val stopSeconds: Long? = null)
+
+/** The one stop suggested on the route preview. */
+data class StopCard(val plan: StopPlan, val option: StopOption)
+
+/** The list of places to stop at, while it's open. Stays are listed only on a [longTrip]. */
+data class StopSheetUi(
+    val kind: StopKind,
+    val longTrip: Boolean,
+    val busy: Boolean = true,
+    val options: List<StopOption> = emptyList(),
+    @StringRes val problem: Int? = null,
+    /** No public toilets listed, so these are petrol pumps. */
+    val pumpsForToilets: Boolean = false,
+)
 
 /** A spot picked on the map for a new landmark, and the name to suggest for it. */
 data class LandmarkDraft(val point: Point, val name: String?)

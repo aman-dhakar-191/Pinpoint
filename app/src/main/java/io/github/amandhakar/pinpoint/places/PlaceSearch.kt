@@ -21,6 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -120,7 +121,14 @@ class PlaceSearch(private val context: Context) {
      * per start (null where there's none), or null if the requests failed, and whether the key
      * isn't allowed to use the Routes API.
      */
-    fun routes(from: List<Point>, to: Point, apiMode: String, onResult: (routes: List<PlanRoute?>?, routesOff: Boolean) -> Unit) {
+    fun routes(
+        from: List<Point>,
+        to: Point,
+        apiMode: String,
+        via: List<Point> = emptyList(),
+        timed: Boolean = false,
+        onResult: (routes: List<PlanRoute?>?, routesOff: Boolean) -> Unit,
+    ) {
         if (BuildConfig.MAPS_API_KEY.isEmpty()) {
             onResult(null, true)
             return
@@ -131,7 +139,8 @@ class PlaceSearch(private val context: Context) {
             val routes = try {
                 from.map { start ->
                     try {
-                        MeetupRoutes.parse(request("POST", MeetupRoutes.URL, MeetupRoutes.body(start, to, apiMode), fieldMask = MeetupRoutes.FIELDS))
+                        val fields = if (timed) MeetupRoutes.TIMED_FIELDS else MeetupRoutes.FIELDS
+                        MeetupRoutes.parse(request("POST", MeetupRoutes.URL, MeetupRoutes.body(start, to, apiMode, via), fieldMask = fields))
                     } catch (e: PlacesUnavailable) {
                         throw e
                     } catch (e: Exception) {
@@ -147,6 +156,34 @@ class PlaceSearch(private val context: Context) {
                 null
             }
             main.post { onResult(routes, off) }
+        }
+    }
+
+    /**
+     * Places to stop at along a stretch of a route: one Text Search request, best first. [onResult]
+     * gets null if it failed.
+     */
+    fun alongRoute(
+        kind: StopKind,
+        slice: RouteTimes.Slice,
+        origin: Point,
+        travelMode: String,
+        depart: Instant,
+        onResult: (List<StopOption>?) -> Unit,
+    ) {
+        if (BuildConfig.MAPS_API_KEY.isEmpty()) {
+            onResult(null)
+            return
+        }
+        executor.execute {
+            val found = try {
+                val body = StopSearch.body(kind, slice, origin, travelMode)
+                StopSearch.parse(request("POST", "$PLACES/places:searchText", body, StopSearch.FIELDS), kind, slice.endSeconds, depart)
+            } catch (e: Exception) {
+                Log.w(TAG, "Stop search failed", e)
+                null
+            }
+            main.post { onResult(found) }
         }
     }
 
