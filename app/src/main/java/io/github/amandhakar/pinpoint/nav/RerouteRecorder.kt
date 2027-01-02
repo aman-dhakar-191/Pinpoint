@@ -46,6 +46,7 @@ class RerouteRecorder(private val context: Context) {
         }.onFailure { Log.w(TAG, "Couldn't watch GPS", it) }
     }
 
+    @SuppressLint("MissingPermission") // Only added after the check, and a refusal is caught.
     fun stop() {
         val added = listener ?: return
         listener = null
