@@ -4,6 +4,7 @@ import android.text.format.DateFormat
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -178,6 +180,124 @@ internal fun StopSheet(sheet: StopSheetUi, state: PinpointState, actions: MapAct
     )
 }
 
+/** "+ Stop" while navigating. Few choices and large targets, for a quick tap at a halt. */
+@Composable
+internal fun NavStopSheet(sheet: NavStopUi, state: PinpointState, actions: MapActions) {
+    val choosing = sheet.kind == null && !sheet.searching
+    ActionSheet(
+        onDismissRequest = actions::closeNavStop,
+        title = {
+            val kind = sheet.kind
+            Text(
+                when {
+                    sheet.searching -> stringResource(R.string.stop_choice_search)
+                    kind != null -> stringResource(navLabel(kind))
+                    else -> stringResource(R.string.stop_add_one)
+                },
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    state.navStops >= MAX_STOPS -> Text(stringResource(R.string.stop_full, MAX_STOPS))
+                    sheet.searching -> NavSearch(sheet, actions)
+                    choosing -> NavChoices(actions)
+                    else -> NavResults(sheet, actions)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = actions::closeNavStop) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = {
+            if (!choosing) TextButton(onClick = { actions.chooseNavStopKind(null) }) { Text(stringResource(R.string.stop_back)) }
+        },
+    )
+}
+
+@Composable
+private fun NavChoices(actions: MapActions) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BigChoice(stringResource(R.string.stop_kind_food), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.FOOD) }
+        BigChoice(stringResource(R.string.stop_kind_fuel), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.FUEL) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BigChoice(stringResource(R.string.stop_kind_toilets), Modifier.weight(1f)) { actions.chooseNavStopKind(StopKind.TOILET) }
+        BigChoice(stringResource(R.string.stop_choice_search), Modifier.weight(1f)) { actions.showNavSearch() }
+    }
+}
+
+@Composable
+private fun BigChoice(label: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier.heightIn(min = 96.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 96.dp), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+@Composable
+private fun BigRow(name: String, detail: String?, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+private fun NavResults(sheet: NavStopUi, actions: MapActions) {
+    val problem = sheet.problem
+    when {
+        sheet.busy -> Busy(stringResource(R.string.stops_looking))
+        problem != null -> Text(stringResource(problem), color = MaterialTheme.colorScheme.error)
+        sheet.options.isEmpty() -> Text(stringResource(R.string.stops_none_ahead))
+        else -> {
+            if (sheet.pumpsForToilets) {
+                Text(stringResource(R.string.stops_pumps_for_toilets), style = MaterialTheme.typography.bodySmall)
+            }
+            sheet.options.take(4).forEach { option ->
+                BigRow(option.name, facts(option, R.string.stop_ahead)) { actions.addNavStop(option) }
+            }
+            Text(
+                stringResource(R.string.stops_from_google),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavSearch(sheet: NavStopUi, actions: MapActions) {
+    OutlinedTextField(
+        value = sheet.query,
+        onValueChange = actions::navSearchChanged,
+        label = { Text(stringResource(R.string.meetup_from_search)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    val problem = sheet.problem
+    when {
+        sheet.busy -> Busy(stringResource(R.string.stops_looking))
+        problem != null -> Text(stringResource(problem), color = MaterialTheme.colorScheme.error)
+        else -> sheet.places.take(4).forEach { place -> BigRow(place.name, place.address) { actions.pickNavPlace(place) } }
+    }
+}
+
+@StringRes
+private fun navLabel(kind: StopKind): Int = if (kind == StopKind.TOILET) R.string.stop_kind_toilets else label(kind)
+
 @Composable
 private fun Busy(text: String) {
     Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -189,9 +309,9 @@ private fun Busy(text: String) {
 
 /** "4.4 rating · 23 km from start · about +4 min", leaving out what Google didn't say. */
 @Composable
-private fun facts(option: StopOption): String {
+private fun facts(option: StopOption, @StringRes distanceLabel: Int = R.string.stop_from_start): String {
     val rating = option.rating?.let { stringResource(R.string.stop_rating, it) }
-    val distance = option.toMeters?.let { stringResource(R.string.stop_from_start, RouteEta.distanceText(it)) }
+    val distance = option.toMeters?.let { stringResource(distanceLabel, RouteEta.distanceText(it)) }
     val extra = stringResource(R.string.stop_extra, RouteEta.minutes(option.extraSeconds))
     return listOfNotNull(rating, distance, extra).joinToString(" · ")
 }

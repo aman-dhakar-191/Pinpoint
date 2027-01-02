@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +82,21 @@ fun NavControls(state: PinpointState, actions: MapActions, liveActions: LiveActi
             }
         }
     }
+}
+
+/**
+ * "+ Stop", on the other side from End: MainActivity puts it in the SDK's bottom-end control slot,
+ * above the time and distance bar. Big, to be hit while riding.
+ */
+@Composable
+fun NavAddStop(state: PinpointState, actions: MapActions) {
+    if (!state.canAddStop) return
+    ExtendedFloatingActionButton(
+        onClick = actions::openNavStop,
+        icon = { Icon(Icons.Rounded.Add, contentDescription = null, Modifier.size(28.dp)) },
+        text = { Text(stringResource(R.string.stop_nav_button), style = MaterialTheme.typography.titleMedium) },
+        modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp).heightIn(min = 64.dp),
+    )
 }
 
 /** End, which turns into Undo while the few seconds before stopping run out. */

@@ -130,6 +130,15 @@ interface MapActions : PlaceDetailsActions {
     /** "No" to the suggested stop. */
     fun dismissStop()
 
+    /** While navigating: the "+ Stop" sheet. A null kind goes back to its four choices. */
+    fun openNavStop()
+    fun closeNavStop()
+    fun chooseNavStopKind(kind: StopKind?)
+    fun showNavSearch()
+    fun navSearchChanged(query: String)
+    fun pickNavPlace(place: Place)
+    fun addNavStop(stop: StopOption)
+
     /** While navigating: leave out the next stop. */
     fun skipStop()
 
@@ -325,6 +334,7 @@ fun MapOverlay(
         state.driver?.takeIf { !state.driverMarking }?.let { DriverSheet(it, state, actions) }
         state.landmarkDraft?.let { NameLandmarkDialog(it, actions) }
         if (state.groupOpen) state.live?.let { GroupSheet(it, state, liveActions) }
+        if (guiding) state.navStop?.let { NavStopSheet(it, state, actions) }
         LiveDialogs(state, liveActions)
         if (state.fromPicking && state.pin != null) FromSheet(state, actions)
         if (state.pin != null) state.stopSheet?.let { StopSheet(it, state, actions) }
