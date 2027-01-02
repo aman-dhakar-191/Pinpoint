@@ -1,6 +1,8 @@
 package io.github.amandhakar.pinpoint.agent
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -48,7 +50,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.amandhakar.agenttools.AgentTools
+import io.github.amandhakar.pinpoint.BuildConfig
 import io.github.amandhakar.pinpoint.R
+import io.github.amandhakar.pinpoint.nav.RerouteRecorder
 import io.github.amandhakar.pinpoint.ui.PinpointTheme
 
 /** Settings > AI agents: lets agent apps (like Agent Bridge) use Pinpoint's tools. */
@@ -112,7 +116,42 @@ class AgentSettingsActivity : ComponentActivity() {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Note(stringResource(R.string.agent_no_prompt))
             }
+
+            About()
         }
+    }
+
+    /** Which version this is, and what the phone saw each time Google rerouted. */
+    @Composable
+    private fun About() {
+        Heading(R.string.about_section)
+        Group {
+            SettingRow(title = stringResource(R.string.about_version)) {
+                Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        Heading(R.string.reroute_heading)
+        val lines = remember { RerouteRecorder.read(this).asReversed() }
+        Group {
+            if (lines.isEmpty()) {
+                Note(stringResource(R.string.reroute_none))
+            } else {
+                Note(stringResource(R.string.reroute_note))
+                lines.forEach {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Note(it)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TextButton(onClick = { copy(lines) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    Text(stringResource(R.string.reroute_copy))
+                }
+            }
+        }
+    }
+
+    private fun copy(lines: List<String>) {
+        val text = (listOf("Pinpoint ${BuildConfig.VERSION_NAME}") + lines).joinToString("\n")
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Pinpoint reroutes", text))
     }
 
     /** In the private store build only: lets agents read the location while Pinpoint isn't open. */

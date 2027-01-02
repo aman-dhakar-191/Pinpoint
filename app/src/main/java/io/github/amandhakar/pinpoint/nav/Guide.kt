@@ -72,6 +72,12 @@ class Guide(
     var isGuiding: Boolean = false
         private set
 
+    /** Notes the GPS readings each time Google reroutes (see [RerouteRecorder]). */
+    private val reroutes = RerouteRecorder(activity.application)
+    private val reroutingListener = Navigator.ReroutingListener {
+        if (isGuiding) reroutes.record()
+    }
+
     /** Stops still ahead, before the destination. */
     val stopsLeft: Int get() = stops.size
     val pendingStops: List<NavStop> get() = stops
@@ -153,6 +159,7 @@ class Guide(
                     navigator.startGuidance()
                     isGuiding = true
                     running = true
+                    reroutes.start()
                     listener.onGuidanceStarted()
                 } else {
                     Log.w(TAG, "No route: $status")
@@ -325,6 +332,7 @@ class Guide(
             followTurns(navigator)
             applyAudio()
             isGuiding = true
+            reroutes.start()
             listener.onGuidanceResumed(destination?.position, destination?.title)
         }
     }
@@ -337,7 +345,9 @@ class Guide(
         navigator?.let {
             it.removeArrivalListener(arrivalListener)
             it.removeRouteChangedListener(routeListener)
+            it.removeReroutingListener(reroutingListener)
         }
+        reroutes.stop()
         navigator = null
         isGuiding = false
     }
@@ -347,10 +357,12 @@ class Guide(
         navigator?.let {
             it.removeArrivalListener(arrivalListener)
             it.removeRouteChangedListener(routeListener)
+            it.removeReroutingListener(reroutingListener)
             if (isGuiding) it.stopGuidance()
             it.cleanup()
         }
         voice.stop()
+        reroutes.stop()
         navigator = null
         isGuiding = false
         running = false
@@ -366,6 +378,7 @@ class Guide(
             it.unregisterServiceForNavUpdates()
         }
         voice.stop()
+        reroutes.stop()
         val wasGuiding = isGuiding
         isGuiding = false
         running = false
@@ -393,6 +406,7 @@ class Guide(
                     ready.setTaskRemovedBehavior(Navigator.TaskRemovedBehavior.QUIT_SERVICE)
                     ready.addArrivalListener(arrivalListener)
                     ready.addRouteChangedListener(routeListener)
+                    ready.addReroutingListener(reroutingListener)
                     val blocks = waitingForNavigator.toList()
                     waitingForNavigator.clear()
                     blocks.forEach { it(ready) }

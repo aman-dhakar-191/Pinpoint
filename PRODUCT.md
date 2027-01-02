@@ -57,6 +57,9 @@ location. It's installed from the private app store
   **Skip stop** leaves the next one out while navigating.
   While navigating, each stop has an orange pin, the next one named, the destination keeps its red pin, and
   the time and distance to the destination show above Google's bar, which counts only to the stop.
+- **Reroute log:** each time Google reroutes because it thinks you've left the route, the phone saves
+  the place and the GPS accuracy, speed and heading. It stays on the phone; the settings screen shows
+  the app version and the log, with **Copy log**.
 - While navigating, **+ Stop** offers Food, Chai, Fuel, Toilets or Search. A pick is added to the trip,
   which reroutes from where you are and carries on to the destination. It isn't offered while
   following friends.

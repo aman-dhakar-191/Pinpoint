@@ -1608,8 +1608,7 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
      * no stops the Navigation SDK's own destination marker does.
      */
     private fun markStops() {
-        val destination = heading
-        if (!guide.marksOwnStops || destination == null) {
+        if (!guide.marksOwnStops) {
             map.setNavMarks(emptyList())
             return
         }
@@ -1621,8 +1620,8 @@ class MainActivity : AppCompatActivity(), MapActions, LiveActions, MeetupActions
                 hue = BitmapDescriptorFactory.HUE_ORANGE,
             )
         }
-        val end = MapMark("destination", destination.second.toLatLng(), destination.first)
-        map.setNavMarks(stops + end, label = stops.firstOrNull()?.id)
+        val end = heading?.let { MapMark("destination", it.second.toLatLng(), it.first) }
+        map.setNavMarks(stops + listOfNotNull(end), label = stops.firstOrNull()?.id)
     }
 
     override fun onStopAdded(title: String) {
